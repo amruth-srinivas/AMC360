@@ -1,12 +1,15 @@
-import {
+﻿import {
   DndContext,
   DragOverlay,
   PointerSensor,
   closestCorners,
+  pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
   type DragStartEvent,
+  type CollisionDetection,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -19,11 +22,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bookmark,
   Bug,
-  Calendar as CalendarIcon,
+  CalendarRange,
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Columns3,
+  GripVertical,
   LayoutList,
   MoreHorizontal,
   Pencil,
@@ -47,6 +53,7 @@ import {
   type IssuesTourApi,
   typeTextLive,
 } from "./issues-onboarding";
+import { ProjectIssuesGanttTimeline } from "./project-issues-gantt-timeline";
 import { Backdrop } from "./tailgrids/core/overlay";
 import { UserAvatar } from "./ui/avatar";
 import { Badge } from "./ui/badge";
@@ -56,8 +63,15 @@ import { useAuth } from "../store/auth";
 import { cn } from "../lib/utils";
 
 export type IssueType = "epic" | "story" | "task" | "bug";
-export type IssueStatus = "todo" | "in_progress" | "in_review" | "done";
+export type IssueStatus =
+  | "backlog"
+  | "todo"
+  | "in_progress"
+  | "blocked"
+  | "in_review"
+  | "done";
 export type IssuePriority = "P0" | "P1" | "P2" | "P3";
+export type BugSeverity = "critical" | "high" | "medium" | "low";
 export type SprintStatus = "planned" | "active" | "completed";
 
 export type Sprint = {
@@ -69,6 +83,10 @@ export type Sprint = {
   start_date: string | null;
   end_date: string | null;
   issue_count: number;
+  executable_total?: number;
+  executable_done?: number;
+  progress_percent?: number;
+  status_counts?: Record<string, number>;
 };
 
 export type Issue = {
@@ -87,6 +105,13 @@ export type Issue = {
   reporter_id: number;
   reporter_name: string | null;
   story_points: number | null;
+  estimate_days: number | null;
+  severity: BugSeverity | null;
+  environment: string | null;
+  steps_to_reproduce: string | null;
+  expected_result: string | null;
+  actual_result: string | null;
+  depends_on_ids?: number[];
   labels: string[];
   epic_color: string | null;
   start_date: string | null;
@@ -94,6 +119,7 @@ export type Issue = {
   rank: number;
   child_count: number;
   child_done_count: number;
+  progress_percent?: number;
   created_at?: string;
   updated_at?: string;
   children?: Issue[];
@@ -114,28 +140,6 @@ type BoardRead = {
   columns: Array<{ status: IssueStatus; issues: Issue[] }>;
 };
 
-type TimelineRead = {
-  issues: Array<{
-    id: number;
-    key: string;
-    type: IssueType;
-    title: string;
-    parent_id: number | null;
-    start_date: string | null;
-    due_date: string | null;
-    epic_color: string | null;
-    status: IssueStatus;
-    children: TimelineRead["issues"];
-  }>;
-  sprints: Array<{
-    id: number;
-    name: string;
-    start_date: string | null;
-    end_date: string | null;
-    status: SprintStatus;
-  }>;
-};
-
 type ProjectMember = {
   id: number;
   name: string;
@@ -143,10 +147,39 @@ type ProjectMember = {
 };
 
 const BOARD_COLUMNS: Array<{ status: IssueStatus; label: string; className: string }> = [
+  { status: "backlog", label: "Backlog", className: "bg-gray-100 text-gray-700" },
   { status: "todo", label: "To Do", className: "bg-slate-100 text-slate-700" },
   { status: "in_progress", label: "In Progress", className: "bg-indigo-100 text-indigo-700" },
+  { status: "blocked", label: "Blocked", className: "bg-rose-100 text-rose-800" },
   { status: "in_review", label: "In Review", className: "bg-amber-100 text-amber-800" },
   { status: "done", label: "Done", className: "bg-emerald-100 text-emerald-800" },
+];
+
+const STATUS_OPTIONS: Array<{ value: IssueStatus; label: string }> = BOARD_COLUMNS.map((c) => ({
+  value: c.status,
+  label: c.label,
+}));
+
+const BOARD_COLUMN_ACCENT: Record<IssueStatus, string> = {
+  backlog: "border-t-gray-400",
+  todo: "border-t-slate-400",
+  in_progress: "border-t-indigo-500",
+  blocked: "border-t-rose-500",
+  in_review: "border-t-amber-500",
+  done: "border-t-emerald-500",
+};
+
+const boardCollisionDetection: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args);
+  if (pointerCollisions.length > 0) return pointerCollisions;
+  return closestCorners(args);
+};
+
+const SEVERITY_OPTIONS: Array<{ value: BugSeverity; label: string }> = [
+  { value: "critical", label: "Critical" },
+  { value: "high", label: "High" },
+  { value: "medium", label: "Medium" },
+  { value: "low", label: "Low" },
 ];
 
 const EPIC_COLORS = [
@@ -159,6 +192,102 @@ const EPIC_COLORS = [
   "#EF4444",
   "#64748B",
 ];
+
+type SprintListField =
+  | "type"
+  | "status"
+  | "priority"
+  | "assignee"
+  | "storyPoints"
+  | "estimate"
+  | "labels"
+  | "dates"
+  | "parent"
+  | "severity"
+  | "description";
+
+type SprintListDisplayConfig = Record<SprintListField, boolean>;
+
+const SPRINT_LIST_FIELD_META: Array<{ key: SprintListField; label: string }> = [
+  { key: "type", label: "Type" },
+  { key: "status", label: "Status" },
+  { key: "priority", label: "Priority" },
+  { key: "assignee", label: "Assignee" },
+  { key: "storyPoints", label: "Story points" },
+  { key: "estimate", label: "Estimate (days)" },
+  { key: "labels", label: "Labels" },
+  { key: "dates", label: "Start / due dates" },
+  { key: "parent", label: "Story & epic" },
+  { key: "severity", label: "Bug severity" },
+  { key: "description", label: "Description" },
+];
+
+const SPRINT_DISPLAY_PRESETS: Record<"detailed" | "balanced" | "compact", SprintListDisplayConfig> = {
+  detailed: {
+    type: true,
+    status: true,
+    priority: true,
+    assignee: true,
+    storyPoints: true,
+    estimate: true,
+    labels: true,
+    dates: true,
+    parent: true,
+    severity: true,
+    description: true,
+  },
+  balanced: {
+    type: true,
+    status: true,
+    priority: true,
+    assignee: true,
+    storyPoints: true,
+    estimate: false,
+    labels: false,
+    dates: true,
+    parent: true,
+    severity: false,
+    description: false,
+  },
+  compact: {
+    type: false,
+    status: false,
+    priority: true,
+    assignee: true,
+    storyPoints: false,
+    estimate: false,
+    labels: false,
+    dates: false,
+    parent: true,
+    severity: false,
+    description: false,
+  },
+};
+
+const DEFAULT_SPRINT_LIST_DISPLAY = SPRINT_DISPLAY_PRESETS.detailed;
+
+const SPRINT_DISPLAY_STORAGE_PREFIX = "chronos-sprint-list-display";
+
+function loadSprintDisplayStore(projectId: number): Record<string, SprintListDisplayConfig> {
+  try {
+    const raw = localStorage.getItem(`${SPRINT_DISPLAY_STORAGE_PREFIX}-${projectId}`);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, SprintListDisplayConfig>;
+  } catch {
+    return {};
+  }
+}
+
+function saveSprintDisplayStore(
+  projectId: number,
+  store: Record<string, SprintListDisplayConfig>,
+) {
+  try {
+    localStorage.setItem(`${SPRINT_DISPLAY_STORAGE_PREFIX}-${projectId}`, JSON.stringify(store));
+  } catch {
+    /* ignore quota errors */
+  }
+}
 
 const TYPE_META: Array<{
   type: IssueType;
@@ -192,6 +321,24 @@ const TYPE_META: Array<{
   },
 ];
 
+const PRIORITY_META: Record<IssuePriority, { hint: string }> = {
+  P0: { hint: "Critical" },
+  P1: { hint: "High" },
+  P2: { hint: "Normal" },
+  P3: { hint: "Low" },
+};
+
+function PriorityBadge({ priority, large = false }: { priority: IssuePriority; large?: boolean }) {
+  return (
+    <Badge
+      variant={priorityVariant(priority)}
+      className={cn(large && "px-3 py-1 text-sm font-bold tracking-wide")}
+    >
+      {priority}
+    </Badge>
+  );
+}
+
 function priorityVariant(priority: IssuePriority) {
   if (priority === "P0" || priority === "P1") return "danger" as const;
   if (priority === "P2") return "warning" as const;
@@ -200,6 +347,15 @@ function priorityVariant(priority: IssuePriority) {
 
 function statusMeta(status: IssueStatus) {
   return BOARD_COLUMNS.find((c) => c.status === status) ?? BOARD_COLUMNS[0];
+}
+
+function IssueStatusPill({ status }: { status: IssueStatus }) {
+  const meta = statusMeta(status);
+  return (
+    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium", meta.className)}>
+      {meta.label}
+    </span>
+  );
 }
 
 function TypeIcon({ type, className }: { type: IssueType; className?: string }) {
@@ -246,13 +402,66 @@ function formatDate(value: string | null | undefined) {
 
 function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-      <p className="text-sm text-gray-400">{children}</p>
+    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-gray-200 bg-gray-50/50 px-6 py-12 text-center">
+      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-400">
+        <LayoutList className="h-5 w-5" />
+      </div>
+      <p className="max-w-sm text-sm text-gray-500">{children}</p>
     </div>
   );
 }
 
-/** Compact date field: trigger + popover panel (styled, not a bare native control). */
+function IssuesLoadingSkeleton() {
+  return (
+    <div className="animate-pulse space-y-4">
+      <div className="h-11 rounded-xl border border-gray-200 bg-white" />
+      <div className="h-64 rounded-xl border border-gray-200 bg-white" />
+    </div>
+  );
+}
+
+function severityVariant(severity: BugSeverity | null | undefined) {
+  if (severity === "critical" || severity === "high") return "danger" as const;
+  if (severity === "medium") return "warning" as const;
+  return "neutral" as const;
+}
+
+function toIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseIsoDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const d = new Date(value.includes("T") ? value : `${value}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function buildMonthGrid(viewMonth: Date) {
+  const year = viewMonth.getFullYear();
+  const month = viewMonth.getMonth();
+  const firstDow = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const daysInPrev = new Date(year, month, 0).getDate();
+  const cells: { date: Date; inMonth: boolean }[] = [];
+
+  for (let i = firstDow - 1; i >= 0; i -= 1) {
+    cells.push({ date: new Date(year, month - 1, daysInPrev - i), inMonth: false });
+  }
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push({ date: new Date(year, month, day), inMonth: true });
+  }
+  let nextDay = 1;
+  while (cells.length % 7 !== 0) {
+    cells.push({ date: new Date(year, month + 1, nextDay), inMonth: false });
+    nextDay += 1;
+  }
+  return cells;
+}
+
+/** Inline month grid — calendar is always visible (no popover / native date input). */
 function DateField({
   label,
   value,
@@ -264,61 +473,104 @@ function DateField({
   onChange: (next: string | null) => void;
   allowClear?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const selected = parseIsoDate(value);
+  const [viewMonth, setViewMonth] = useState(() => {
+    const base = selected ?? new Date();
+    return new Date(base.getFullYear(), base.getMonth(), 1);
+  });
 
   useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
+    const parsed = parseIsoDate(value);
+    if (!parsed) return;
+    setViewMonth((prev) => {
+      if (prev.getFullYear() === parsed.getFullYear() && prev.getMonth() === parsed.getMonth()) {
+        return prev;
+      }
+      return new Date(parsed.getFullYear(), parsed.getMonth(), 1);
+    });
+  }, [value]);
+
+  const cells = useMemo(() => buildMonthGrid(viewMonth), [viewMonth]);
+  const weekDays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+  const todayIso = toIsoDate(new Date());
 
   return (
-    <div ref={ref} className="relative">
+    <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
       {label ? (
-        <span className="mb-1 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+        <span className="mb-2 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
           {label}
         </span>
       ) : null}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 text-left text-sm text-gray-800 transition hover:border-primary/40"
-      >
-        <CalendarIcon className="h-4 w-4 shrink-0 text-gray-400" />
-        <span className={cn("min-w-0 flex-1 truncate", !value && "text-gray-400")}>
-          {value ? formatDate(value) : "Select date"}
+
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-label="Previous month"
+          onClick={() =>
+            setViewMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
+          }
+          className="rounded-md p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="text-sm font-semibold text-gray-900">
+          {viewMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
         </span>
-      </button>
-      {open ? (
-        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] w-full min-w-[220px] rounded-xl border border-gray-200 bg-white p-3 shadow-lg">
-          <input
-            type="date"
-            value={value ?? ""}
-            onChange={(e) => {
-              onChange(e.target.value || null);
-              setOpen(false);
-            }}
-            className="w-full rounded-lg border border-gray-200 px-2 py-2 text-sm outline-none focus:border-primary"
-            autoFocus
-          />
-          {allowClear && value ? (
+        <button
+          type="button"
+          aria-label="Next month"
+          onClick={() =>
+            setViewMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
+          }
+          className="rounded-md p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-0.5 text-center">
+        {weekDays.map((day) => (
+          <div key={day} className="py-1 text-[10px] font-semibold uppercase text-gray-400">
+            {day}
+          </div>
+        ))}
+        {cells.map((cell) => {
+          const iso = toIsoDate(cell.date);
+          const isSelected = value === iso;
+          const isToday = todayIso === iso;
+          return (
             <button
+              key={`${iso}-${cell.inMonth ? "in" : "out"}`}
               type="button"
-              className="mt-2 w-full rounded-md py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-50"
-              onClick={() => {
-                onChange(null);
-                setOpen(false);
-              }}
+              onClick={() => onChange(isSelected && allowClear ? null : iso)}
+              className={cn(
+                "mx-auto flex h-8 w-8 items-center justify-center rounded-full text-xs font-medium transition",
+                !cell.inMonth && "text-gray-300 hover:bg-gray-50",
+                cell.inMonth && !isSelected && "text-gray-800 hover:bg-primary/10",
+                isSelected && "bg-primary text-white shadow-sm hover:bg-primary",
+                isToday && !isSelected && "ring-2 ring-primary/30 ring-offset-1",
+              )}
             >
-              Clear date
+              {cell.date.getDate()}
             </button>
-          ) : null}
-        </div>
-      ) : null}
+          );
+        })}
+      </div>
+
+      <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2">
+        <span className={cn("text-xs", value ? "font-medium text-gray-700" : "text-gray-400")}>
+          {value ? formatDate(value) : "No date selected"}
+        </span>
+        {allowClear && value ? (
+          <button
+            type="button"
+            className="text-xs font-medium text-gray-500 transition hover:text-rose-600"
+            onClick={() => onChange(null)}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -372,6 +624,37 @@ function LabelsInput({
           placeholder={value.length ? "Add label…" : "Type a label and press Enter"}
           className="min-w-[8rem] flex-1 border-0 bg-transparent py-1 text-sm outline-none placeholder:text-gray-400"
         />
+      </div>
+    </div>
+  );
+}
+
+function AssigneeAvatar({ issue }: { issue: Issue }) {
+  if (issue.assignee_name) {
+    return <UserAvatar name={issue.assignee_name} size="sm" />;
+  }
+  return (
+    <span
+      className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-300"
+      title="Unassigned"
+    >
+      <Plus className="h-3 w-3" />
+    </span>
+  );
+}
+
+function ProgressBar({ done, total, percent }: { done: number; total: number; percent?: number }) {
+  const pct = percent ?? (total ? Math.round((done / total) * 100) : 0);
+  return (
+    <div className="flex min-w-[120px] flex-col gap-1">
+      <div className="flex items-center justify-between text-[10px] text-gray-500">
+        <span>
+          {done}/{total} done
+        </span>
+        <span>{pct}%</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-gray-100">
+        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -490,10 +773,14 @@ function EpicSelect({
   epics,
   value,
   onChange,
+  emptyLabel = "No parent epic",
+  searchPlaceholder = "Search epics…",
 }: {
   epics: Issue[];
   value: number | null;
   onChange: (id: number | null) => void;
+  emptyLabel?: string;
+  searchPlaceholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -524,15 +811,11 @@ function EpicSelect({
       >
         {selected ? (
           <>
-            <span
-              className="h-3 w-3 shrink-0 rounded-sm"
-              style={{ backgroundColor: selected.epic_color || "#6366F1" }}
-            />
-            <span className="font-mono text-[11px] text-gray-400">{selected.key}</span>
+            <TypeIcon type="epic" />
             <span className="min-w-0 flex-1 truncate text-gray-800">{selected.title}</span>
           </>
         ) : (
-          <span className="text-gray-400">No parent epic</span>
+          <span className="text-gray-400">{emptyLabel}</span>
         )}
         <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
       </button>
@@ -542,7 +825,7 @@ function EpicSelect({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search epics…"
+              placeholder={searchPlaceholder}
               className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-primary"
               autoFocus
             />
@@ -556,7 +839,7 @@ function EpicSelect({
                 setOpen(false);
               }}
             >
-              No parent epic
+              {emptyLabel}
             </button>
             {filtered.map((e) => (
               <button
@@ -568,11 +851,7 @@ function EpicSelect({
                   setOpen(false);
                 }}
               >
-                <span
-                  className="h-3 w-3 shrink-0 rounded-sm"
-                  style={{ backgroundColor: e.epic_color || "#6366F1" }}
-                />
-                <span className="font-mono text-[11px] text-gray-400">{e.key}</span>
+                <TypeIcon type="epic" />
                 <span className="truncate">{e.title}</span>
               </button>
             ))}
@@ -583,19 +862,28 @@ function EpicSelect({
   );
 }
 
-function PillSelect<T extends string>({
+function StorySelect({
+  stories,
   value,
-  options,
   onChange,
-  renderValue,
+  emptyLabel = "No parent story",
 }: {
-  value: T;
-  options: Array<{ value: T; label: string; className?: string }>;
-  onChange: (v: T) => void;
-  renderValue: (v: T) => ReactNode;
+  stories: Issue[];
+  value: number | null;
+  onChange: (id: number | null) => void;
+  emptyLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  const selected = stories.find((s) => s.id === value) ?? null;
+  const filtered = stories.filter(
+    (s) =>
+      !q.trim() ||
+      s.title.toLowerCase().includes(q.toLowerCase()) ||
+      s.key.toLowerCase().includes(q.toLowerCase()),
+  );
+
   useEffect(() => {
     if (!open) return;
     function onDoc(e: MouseEvent) {
@@ -610,24 +898,127 @@ function PillSelect<T extends string>({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 rounded-md border border-transparent hover:border-gray-200"
+        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-emerald-400/50"
       >
-        {renderValue(value)}
-        <ChevronDown className="h-3 w-3 text-gray-400" />
+        {selected ? (
+          <>
+            <TypeIcon type="story" />
+            <span className="min-w-0 flex-1 truncate text-gray-800">{selected.title}</span>
+          </>
+        ) : (
+          <span className="text-gray-400">{emptyLabel}</span>
+        )}
+        <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
       </button>
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+4px)] z-[80] min-w-[140px] rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] max-h-56 w-full min-w-[240px] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
+          <div className="border-b border-gray-100 p-2">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search stories…"
+              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-primary"
+              autoFocus
+            />
+          </div>
+          <div className="max-h-40 overflow-y-auto py-1">
+            <button
+              type="button"
+              className="flex w-full px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
+              onClick={() => {
+                onChange(null);
+                setOpen(false);
+              }}
+            >
+              {emptyLabel}
+            </button>
+            {filtered.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-gray-400">No stories yet — create one under an epic first</p>
+            ) : (
+              filtered.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50/80"
+                  onClick={() => {
+                    onChange(s.id);
+                    setOpen(false);
+                  }}
+                >
+                  <TypeIcon type="story" />
+                  <span className="truncate">{s.title}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PillSelect<T extends string>({
+  value,
+  options,
+  onChange,
+  renderValue,
+  block = false,
+}: {
+  value: T;
+  options: Array<{ value: T; label: string; className?: string; hint?: string }>;
+  onChange: (v: T) => void;
+  renderValue: (v: T) => ReactNode;
+  block?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+
+  return (
+    <div ref={ref} className={cn("relative", block && "w-full")}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          "inline-flex items-center gap-2 text-left transition",
+          block
+            ? "h-11 w-full justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 hover:border-primary/40"
+            : "rounded-md border border-transparent hover:border-gray-200",
+        )}
+      >
+        <span className="flex min-w-0 flex-1 items-center">{renderValue(value)}</span>
+        <ChevronDown className={cn("shrink-0 text-gray-400", block ? "h-4 w-4" : "h-3 w-3")} />
+      </button>
+      {open ? (
+        <div
+          className={cn(
+            "absolute left-0 top-[calc(100%+6px)] z-[80] overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-lg",
+            block ? "w-full min-w-[220px]" : "min-w-[160px]",
+          )}
+        >
           {options.map((opt) => (
             <button
               key={opt.value}
               type="button"
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50"
+              className={cn(
+                "flex w-full items-center gap-3 text-left hover:bg-primary/[0.04]",
+                block ? "px-3 py-2.5" : "px-3 py-1.5 text-sm",
+                value === opt.value && "bg-primary/[0.03]",
+              )}
               onClick={() => {
                 onChange(opt.value);
                 setOpen(false);
               }}
             >
-              {renderValue(opt.value)}
+              <span className="flex min-w-0 flex-1 items-center gap-2">{renderValue(opt.value)}</span>
+              {value === opt.value ? <Check className="h-4 w-4 shrink-0 text-primary" /> : null}
             </button>
           ))}
         </div>
@@ -642,84 +1033,282 @@ function resolveEpic(issue: Issue, byId: Map<number, Issue>): Issue | null {
   const parent = byId.get(issue.parent_id);
   if (!parent) return null;
   if (parent.type === "epic") return parent;
-  if (parent.parent_id) {
+  if (parent.type === "story" && parent.parent_id) {
     const g = byId.get(parent.parent_id);
     if (g?.type === "epic") return g;
   }
   return null;
 }
 
-function SortableIssueRow({
+/** For tasks/bugs: direct parent when it is a story. */
+function resolveStory(issue: Issue, byId: Map<number, Issue>): Issue | null {
+  if (issue.type !== "task" && issue.type !== "bug") return null;
+  if (!issue.parent_id) return null;
+  const parent = byId.get(issue.parent_id);
+  return parent?.type === "story" ? parent : null;
+}
+
+function IssueContextBadges({
   issue,
-  onOpen,
   epic,
-  onDelete,
+  story,
+  onOpen,
+  className,
+  chipClassName,
 }: {
   issue: Issue;
-  onOpen: (id: number) => void;
   epic?: Issue | null;
-  onDelete?: (issue: Issue) => void;
+  story?: Issue | null;
+  onOpen?: (id: number) => void;
+  className?: string;
+  chipClassName?: string;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: `issue-${issue.id}`,
-    data: { issue },
-  });
+  const chips: ReactNode[] = [];
 
+  if (story) {
+    chips.push(
+      <button
+        key={`story-${story.id}`}
+        type="button"
+        title={`Story: ${story.title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen?.(story.id);
+        }}
+        className={cn(
+          "inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
+          "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-100",
+          onOpen && "cursor-pointer",
+          chipClassName,
+        )}
+      >
+        <Bookmark className="h-2.5 w-2.5 shrink-0" />
+        <span className="truncate">{story.title}</span>
+      </button>,
+    );
+  }
+
+  if (epic) {
+    chips.push(
+      <button
+        key={`epic-${epic.id}`}
+        type="button"
+        title={`Epic: ${epic.title}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen?.(epic.id);
+        }}
+        className={cn(
+          "inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
+          onOpen && "cursor-pointer",
+          chipClassName,
+        )}
+        style={{
+          backgroundColor: `${epic.epic_color || "#6366F1"}18`,
+          color: epic.epic_color || "#6366F1",
+        }}
+      >
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: epic.epic_color || "#6366F1" }}
+        />
+        <span className="truncate">{epic.title}</span>
+      </button>,
+    );
+  }
+
+  if (issue.type === "task" && !story && issue.parent_id && epic) {
+    /* task linked directly to epic — epic chip already shown */
+  }
+
+  if (chips.length === 0) return null;
+
+  return <span className={cn("inline-flex shrink-0 items-center gap-1", className)}>{chips}</span>;
+}
+
+function storiesUnderEpic(issues: Issue[], epicId: number) {
+  return issues
+    .filter((i) => i.type === "story" && i.parent_id === epicId)
+    .sort((a, b) => a.rank - b.rank || a.id - b.id);
+}
+
+function tasksUnderStory(issues: Issue[], storyId: number) {
+  return issues
+    .filter((i) => (i.type === "task" || i.type === "bug") && i.parent_id === storyId)
+    .sort((a, b) => a.rank - b.rank || a.id - b.id);
+}
+
+function directEpicChildren(issues: Issue[], epicId: number) {
+  return issues
+    .filter((i) => i.type !== "epic" && i.type !== "story" && i.parent_id === epicId)
+    .sort((a, b) => a.rank - b.rank || a.id - b.id);
+}
+
+function hierarchyRefLabel(type: Issue["type"], index: number): string {
+  const prefix =
+    type === "epic"
+      ? "EPIC"
+      : type === "story"
+        ? "STORY"
+        : type === "bug"
+          ? "BUG"
+          : "TASK";
+  return `${prefix}${index}`;
+}
+
+function hierarchyRefStyles(type: Issue["type"]) {
+  switch (type) {
+    case "epic":
+      return "bg-violet-100 text-violet-800 ring-violet-200/80";
+    case "story":
+      return "bg-emerald-100 text-emerald-800 ring-emerald-200/80";
+    case "bug":
+      return "bg-rose-100 text-rose-800 ring-rose-200/80";
+    default:
+      return "bg-sky-100 text-sky-800 ring-sky-200/80";
+  }
+}
+
+function HierarchyRefBadge({
+  label,
+  type,
+}: {
+  label: string;
+  type: Issue["type"];
+}) {
   return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+    <span
       className={cn(
-        "group flex items-center gap-2.5 border-b border-gray-100 bg-white px-3 py-3 text-sm last:border-0 hover:bg-primary/[0.03]",
-        isDragging && "opacity-40",
+        "inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ring-1",
+        hierarchyRefStyles(type),
       )}
     >
-      <button
-        type="button"
-        className="cursor-grab touch-none text-gray-300 hover:text-gray-500"
-        {...attributes}
-        {...listeners}
-        aria-label="Drag to reorder"
-      >
-        ⋮⋮
-      </button>
-      <TypeIcon type={issue.type} />
-      <button type="button" onClick={() => onOpen(issue.id)} className="min-w-0 flex-1 text-left">
-        <span className="mr-2 font-mono text-xs text-gray-400">{issue.key}</span>
-        <span className="text-gray-900 group-hover:text-primary">{issue.title}</span>
-        {epic ? (
-          <span
-            className="ml-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium"
-            style={{
-              backgroundColor: `${epic.epic_color || "#6366F1"}18`,
-              color: epic.epic_color || "#6366F1",
-            }}
-          >
-            <span
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: epic.epic_color || "#6366F1" }}
-            />
-            {epic.key}
-          </span>
-        ) : null}
-      </button>
-      {issue.story_points != null ? (
-        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-600">
-          {issue.story_points}
-        </span>
-      ) : null}
-      <Badge variant={priorityVariant(issue.priority)}>{issue.priority}</Badge>
-      {issue.assignee_name ? (
-        <UserAvatar name={issue.assignee_name} size="sm" />
-      ) : (
-        <span
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-300"
-          title="Unassigned"
-        >
-          <Plus className="h-3 w-3" />
-        </span>
+      {label}
+    </span>
+  );
+}
+
+function HierarchyLevelPill({ type }: { type: Issue["type"] }) {
+  const label =
+    type === "epic" ? "Epic" : type === "story" ? "Story" : type === "bug" ? "Bug" : "Task";
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide",
+        hierarchyRefStyles(type),
       )}
-      {onDelete ? (
+    >
+      {label}
+    </span>
+  );
+}
+
+function HierarchyFlowLegend() {
+  const steps: { type: Issue["type"]; label: string }[] = [
+    { type: "epic", label: "Epic" },
+    { type: "story", label: "Story" },
+    { type: "task", label: "Task" },
+  ];
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-gradient-to-r from-violet-50/90 via-emerald-50/60 to-sky-50/80 px-4 py-2.5">
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-500">
+        Flow
+      </span>
+      {steps.map((step, index) => (
+        <span key={step.type} className="inline-flex items-center gap-1.5">
+          {index > 0 ? <ChevronRight className="h-3 w-3 text-gray-300" aria-hidden /> : null}
+          <span className="inline-flex items-center gap-1 rounded-md bg-white/80 px-2 py-0.5 shadow-sm ring-1 ring-gray-200/80">
+            <TypeIcon type={step.type} />
+            <span className="text-[11px] font-medium text-gray-700">{step.label}</span>
+          </span>
+        </span>
+      ))}
+      <span className="ml-auto text-[10px] text-gray-400">Epics contain stories · Stories contain tasks</span>
+    </div>
+  );
+}
+
+function TreeRowConnector({ color }: { color: string }) {
+  return (
+    <span
+      className="pointer-events-none absolute -left-5 top-1/2 h-0.5 w-5 -translate-y-1/2"
+      style={{ backgroundColor: `${color}55` }}
+      aria-hidden
+    />
+  );
+}
+
+function EpicTreeIssueRow({
+  issue,
+  tier,
+  hierarchyRef,
+  parentRef,
+  epicColor,
+  onOpen,
+  onDelete,
+  leading,
+}: {
+  issue: Issue;
+  tier: "story" | "task" | "bug";
+  hierarchyRef: string;
+  parentRef?: string;
+  epicColor: string;
+  onOpen: (id: number) => void;
+  onDelete: (issue: Issue) => void;
+  leading?: ReactNode;
+}) {
+  const showProgress = tier === "story" && (issue.child_count ?? 0) > 0;
+  const pct = issue.progress_percent ?? 0;
+
+  return (
+    <div className="relative">
+      <TreeRowConnector color={epicColor} />
+      <div
+        className={cn(
+          "group flex w-full items-center gap-1.5 rounded-md border border-transparent py-2 pr-3 transition",
+          tier === "story" ? "pl-0 hover:bg-white hover:shadow-sm" : "pl-0 hover:bg-white/90",
+          issue.type === "bug" && "hover:bg-rose-50/40",
+        )}
+      >
+        {leading ?? <span className="w-5 shrink-0" aria-hidden />}
+        <button
+          type="button"
+          onClick={() => onOpen(issue.id)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <TypeIcon type={issue.type} />
+          <HierarchyLevelPill type={issue.type} />
+          <HierarchyRefBadge label={hierarchyRef} type={issue.type} />
+          {tier === "task" && parentRef ? (
+            <span className="hidden shrink-0 text-[10px] text-gray-400 sm:inline">
+              under {parentRef}
+            </span>
+          ) : null}
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              tier === "story" ? "font-medium text-gray-900" : "text-gray-800",
+            )}
+          >
+            {issue.title}
+          </span>
+          {showProgress ? (
+            <span className="hidden shrink-0 sm:block">
+              <ProgressBar
+                done={issue.child_done_count ?? 0}
+                total={issue.child_count ?? 0}
+                percent={pct}
+              />
+            </span>
+          ) : null}
+          {issue.type === "bug" && issue.severity ? (
+            <Badge variant={severityVariant(issue.severity)}>
+              {issue.severity.charAt(0).toUpperCase() + issue.severity.slice(1)}
+            </Badge>
+          ) : null}
+          <Badge variant={priorityVariant(issue.priority)}>{issue.priority}</Badge>
+          <AssigneeAvatar issue={issue} />
+        </button>
         <button
           type="button"
           title="Delete"
@@ -731,7 +1320,341 @@ function SortableIssueRow({
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
+      </div>
+    </div>
+  );
+}
+
+function destinationLabel(targetSprintId: number | null, sprints: Sprint[]): string {
+  if (targetSprintId == null) return "Backlog";
+  return sprints.find((s) => s.id === targetSprintId)?.name ?? "Sprint";
+}
+
+async function rankIssueBatch(
+  projectId: number,
+  issueIds: number[],
+  targetSprintId: number | null,
+  anchorAfterId: number | null = null,
+) {
+  let chainAfterId = anchorAfterId;
+  for (const issueId of issueIds) {
+    await api.patch(`/projects/${projectId}/issues/${issueId}/rank`, {
+      sprint_id: targetSprintId,
+      clear_sprint: targetSprintId == null,
+      before_id: null,
+      after_id: chainAfterId,
+    });
+    chainAfterId = issueId;
+  }
+}
+
+function orderedIssueIds(issues: Issue[], ids: Iterable<number>): number[] {
+  const idSet = ids instanceof Set ? ids : new Set(ids);
+  return issues
+    .filter((issue) => idSet.has(issue.id))
+    .sort((a, b) => a.rank - b.rank || a.id - b.id)
+    .map((issue) => issue.id);
+}
+
+function IssueDropSection({
+  sectionId,
+  children,
+  className,
+  minHeight = false,
+}: {
+  sectionId: string;
+  children: ReactNode;
+  className?: string;
+  minHeight?: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: `section-${sectionId}` });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        className,
+        minHeight && "min-h-[4rem]",
+        isOver && "bg-primary/[0.04] ring-2 ring-inset ring-primary/25",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function BoardColumnDropZone({
+  status,
+  children,
+  className,
+}: {
+  status: IssueStatus;
+  children: ReactNode;
+  className?: string;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: `col-${status}` });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        className,
+        isOver && "bg-primary/[0.06] ring-2 ring-inset ring-primary/25",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function SprintListDisplayMenu({
+  config,
+  onChange,
+}: {
+  config: SprintListDisplayConfig;
+  onChange: (config: SprintListDisplayConfig) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+        title="Customize visible fields"
+        aria-label="Customize visible fields"
+      >
+        <Columns3 className="h-4 w-4" />
+      </button>
+      {open ? (
+        <div className="absolute right-0 top-[calc(100%+4px)] z-40 w-56 rounded-lg border border-gray-200 bg-white py-1 shadow-lg">
+          <div className="border-b border-gray-100 px-3 py-2">
+            <p className="text-xs font-semibold text-gray-900">Show fields</p>
+            <p className="text-[10px] text-gray-400">Saved for this list only</p>
+          </div>
+          <div className="flex flex-wrap gap-1 border-b border-gray-100 px-2 py-2">
+            {(
+              [
+                ["detailed", "Detailed"],
+                ["balanced", "Balanced"],
+                ["compact", "Compact"],
+              ] as const
+            ).map(([preset, label]) => (
+              <button
+                key={preset}
+                type="button"
+                className="rounded-md border border-gray-200 px-2 py-0.5 text-[10px] font-medium text-gray-600 hover:border-primary/30 hover:bg-primary/[0.04] hover:text-primary"
+                onClick={() => onChange(SPRINT_DISPLAY_PRESETS[preset])}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="max-h-64 overflow-y-auto py-1">
+            {SPRINT_LIST_FIELD_META.map(({ key, label }) => (
+              <label
+                key={key}
+                className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50"
+              >
+                <input
+                  type="checkbox"
+                  checked={config[key]}
+                  onChange={(e) => onChange({ ...config, [key]: e.target.checked })}
+                  className="rounded border-gray-300 text-primary focus:ring-primary/30"
+                />
+                <span className="text-gray-700">{label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
       ) : null}
+    </div>
+  );
+}
+
+function SortableIssueRow({
+  issue,
+  onOpen,
+  epic,
+  story,
+  onDelete,
+  selected = false,
+  onToggleSelect,
+  display = DEFAULT_SPRINT_LIST_DISPLAY,
+}: {
+  issue: Issue;
+  onOpen: (id: number) => void;
+  epic?: Issue | null;
+  story?: Issue | null;
+  onDelete?: (issue: Issue) => void;
+  selected?: boolean;
+  onToggleSelect?: (issueId: number) => void;
+  display?: SprintListDisplayConfig;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: `issue-${issue.id}`,
+    data: { issue },
+  });
+  const isDone = issue.status === "done";
+  const dateRange = [formatDate(issue.start_date), formatDate(issue.due_date)].filter(Boolean);
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={cn(
+        "group flex items-center gap-2 border-b border-gray-100 bg-white px-3 py-2.5 text-sm last:border-0 hover:bg-primary/[0.03]",
+        isDragging && "opacity-40",
+        selected && "bg-primary/[0.06] ring-1 ring-inset ring-primary/20",
+        isDone && "bg-emerald-50/30",
+      )}
+    >
+      {onToggleSelect ? (
+        <button
+          type="button"
+          aria-label={selected ? "Deselect issue" : "Select issue"}
+          aria-pressed={selected}
+          className={cn(
+            "flex h-5 w-5 shrink-0 items-center justify-center rounded border transition",
+            selected
+              ? "border-primary bg-primary text-white"
+              : "border-gray-300 bg-white text-transparent hover:border-primary/50 group-hover:text-gray-300",
+            isDone && !selected && "border-emerald-300 bg-emerald-50 text-emerald-600",
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect(issue.id);
+          }}
+        >
+          <Check className="h-3 w-3" strokeWidth={3} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="shrink-0 cursor-grab touch-none text-gray-300 hover:text-gray-500"
+        {...attributes}
+        {...listeners}
+        aria-label="Drag to reorder"
+      >
+        <GripVertical className="h-4 w-4" aria-hidden />
+      </button>
+      {display.type ? (
+        <span className="shrink-0">
+          <HierarchyLevelPill type={issue.type} />
+        </span>
+      ) : (
+        <span className="shrink-0">
+          <TypeIcon type={issue.type} />
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => onOpen(issue.id)}
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left"
+      >
+        <span
+          className={cn(
+            "min-w-[4rem] shrink truncate font-medium text-gray-900 group-hover:text-primary",
+            isDone && "text-gray-400 line-through decoration-gray-300",
+          )}
+        >
+          {issue.title}
+        </span>
+        {display.status ? (
+          <span className="shrink-0">
+            <IssueStatusPill status={issue.status} />
+          </span>
+        ) : null}
+        {display.parent ? (
+          <IssueContextBadges issue={issue} epic={epic} story={story} onOpen={onOpen} />
+        ) : null}
+        {display.labels && issue.labels.length > 0
+          ? issue.labels.map((label) => (
+              <span
+                key={label}
+                className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+              >
+                {label}
+              </span>
+            ))
+          : null}
+        {display.dates && dateRange.length > 0 ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-gray-500">
+            <CalendarRange className="h-3 w-3 shrink-0" />
+            <span className="whitespace-nowrap">{dateRange.join(" – ")}</span>
+          </span>
+        ) : null}
+        {display.description && issue.description?.trim() ? (
+          <span
+            className="min-w-0 shrink truncate text-xs text-gray-400"
+            title={issue.description.trim()}
+          >
+            · {issue.description.trim()}
+          </span>
+        ) : null}
+      </button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {display.storyPoints && issue.story_points != null ? (
+          <span
+            className="whitespace-nowrap rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-600"
+            title="Story points"
+          >
+            {issue.story_points} pt
+          </span>
+        ) : null}
+        {display.estimate && issue.estimate_days != null ? (
+          <span
+            className="whitespace-nowrap rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-600"
+            title="Estimate"
+          >
+            {issue.estimate_days}d
+          </span>
+        ) : null}
+        {display.severity && issue.type === "bug" && issue.severity ? (
+          <Badge variant={severityVariant(issue.severity)} className="shrink-0 text-[10px] capitalize">
+            {issue.severity}
+          </Badge>
+        ) : null}
+        {display.priority ? (
+          <Badge variant={priorityVariant(issue.priority)} className="shrink-0">
+            {issue.priority}
+          </Badge>
+        ) : null}
+        {display.assignee ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            <AssigneeAvatar issue={issue} />
+            {issue.assignee_name ? (
+              <span className="hidden max-w-[6rem] truncate text-xs text-gray-500 lg:inline">
+                {issue.assignee_name}
+              </span>
+            ) : (
+              <span className="hidden text-xs text-gray-300 lg:inline">Unassigned</span>
+            )}
+          </span>
+        ) : null}
+        {onDelete ? (
+          <button
+            type="button"
+            title="Delete"
+            className="rounded-md p-1.5 text-gray-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(issue);
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -782,8 +1705,7 @@ function DeleteIssueDialog({
             Delete {issue.type === "epic" ? "epic" : "issue"}?
           </h3>
           <p className="mt-2 text-sm text-gray-600">
-            Delete <strong className="font-mono">{issue.key}</strong> — {issue.title}? This cannot be
-            undone.
+            Delete <strong>{issue.title}</strong>? This cannot be undone.
           </p>
           {hasChildren || issue.type === "epic" ? (
             <p className="mt-2 text-xs text-amber-700">
@@ -823,6 +1745,7 @@ function CreateIssueDialog({
   members,
   sprints,
   epics,
+  stories,
   defaults,
   onCreated,
   nonModal = false,
@@ -834,6 +1757,7 @@ function CreateIssueDialog({
   members: ProjectMember[];
   sprints: Sprint[];
   epics: Issue[];
+  stories: Issue[];
   defaults: CreateDefaults;
   onCreated: () => void;
   /** When true, skip focus/pointer trap so external UI (e.g. tour tooltips) stays clickable. */
@@ -843,10 +1767,18 @@ function CreateIssueDialog({
   const [type, setType] = useState<IssueType>(defaults.type ?? "task");
   const [title, setTitle] = useState("");
   const [parentId, setParentId] = useState<number | null>(defaults.parentId ?? null);
+  const [parentStoryId, setParentStoryId] = useState<number | null>(null);
+  const [parentEpicId, setParentEpicId] = useState<number | null>(null);
   const [sprintId, setSprintId] = useState<number | null>(defaults.sprintId);
   const [assigneeId, setAssigneeId] = useState<number | null>(null);
   const [priority, setPriority] = useState<IssuePriority>("P2");
   const [storyPoints, setStoryPoints] = useState<string>("");
+  const [estimateDays, setEstimateDays] = useState<string>("");
+  const [severity, setSeverity] = useState<BugSeverity>("medium");
+  const [environment, setEnvironment] = useState("");
+  const [stepsToReproduce, setStepsToReproduce] = useState("");
+  const [expectedResult, setExpectedResult] = useState("");
+  const [actualResult, setActualResult] = useState("");
   const [labels, setLabels] = useState<string[]>([]);
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
@@ -861,13 +1793,37 @@ function CreateIssueDialog({
 
   useEffect(() => {
     if (!open) return;
-    setType(defaults.type ?? "task");
+    const nextType = defaults.type ?? "task";
+    setType(nextType);
     setTitle("");
-    setParentId(defaults.parentId ?? null);
+    const rawParent = defaults.parentId ?? null;
+    setParentId(rawParent);
+    if (rawParent != null) {
+      const p = [...epics, ...stories].find((i) => i.id === rawParent);
+      if (p?.type === "story") {
+        setParentStoryId(rawParent);
+        setParentEpicId(null);
+      } else if (p?.type === "epic") {
+        setParentEpicId(rawParent);
+        setParentStoryId(null);
+      } else {
+        setParentStoryId(null);
+        setParentEpicId(null);
+      }
+    } else {
+      setParentStoryId(null);
+      setParentEpicId(null);
+    }
     setSprintId(defaults.sprintId);
     setAssigneeId(null);
     setPriority("P2");
     setStoryPoints("");
+    setEstimateDays("");
+    setSeverity("medium");
+    setEnvironment("");
+    setStepsToReproduce("");
+    setExpectedResult("");
+    setActualResult("");
     setLabels([]);
     setStartDate(null);
     setDueDate(null);
@@ -878,7 +1834,35 @@ function CreateIssueDialog({
       const t = window.setTimeout(() => titleRef.current?.focus(), 50);
       return () => window.clearTimeout(t);
     }
-  }, [open, defaults, nonModal]);
+  }, [open, defaults, nonModal, epics, stories]);
+
+  // Keep parentId in sync for API (story preferred for tasks)
+  useEffect(() => {
+    if (type === "epic") {
+      setParentId(null);
+      return;
+    }
+    if (type === "story") {
+      setParentId(parentEpicId);
+      return;
+    }
+    if (type === "task") {
+      setParentId(parentStoryId);
+      return;
+    }
+    setParentId(parentStoryId ?? parentEpicId);
+  }, [type, parentStoryId, parentEpicId]);
+
+  useEffect(() => {
+    if (type === "epic") {
+      setParentStoryId(null);
+      setParentEpicId(null);
+      setSprintId(null);
+    }
+    if (type === "story") {
+      setSprintId(null);
+    }
+  }, [type]);
 
   const createMutation = useMutation({
     mutationFn: (payload?: {
@@ -890,6 +1874,12 @@ function CreateIssueDialog({
       priority: IssuePriority;
       assignee_id: number | null;
       story_points: number | null;
+      estimate_days: number | null;
+      severity: BugSeverity | null;
+      environment: string | null;
+      steps_to_reproduce: string | null;
+      expected_result: string | null;
+      actual_result: string | null;
       labels: string[];
       epic_color: string | null;
       start_date: string | null;
@@ -900,15 +1890,26 @@ function CreateIssueDialog({
         type,
         description: description.trim() || null,
         parent_id: type === "epic" ? null : parentId,
-        sprint_id: type === "epic" ? null : sprintId,
+        sprint_id: type === "task" || type === "bug" ? sprintId : null,
         priority,
         assignee_id: assigneeId,
         story_points:
-          type === "story" || type === "task"
+          type === "story"
             ? storyPoints === ""
               ? null
               : Number(storyPoints)
             : null,
+        estimate_days:
+          type === "task"
+            ? estimateDays === ""
+              ? null
+              : Number(estimateDays)
+            : null,
+        severity: type === "bug" ? severity : null,
+        environment: type === "bug" ? environment.trim() || null : null,
+        steps_to_reproduce: type === "bug" ? stepsToReproduce.trim() || null : null,
+        expected_result: type === "bug" ? expectedResult.trim() || null : null,
+        actual_result: type === "bug" ? actualResult.trim() || null : null,
         labels,
         epic_color: type === "epic" ? epicColor : null,
         start_date: startDate,
@@ -937,6 +1938,8 @@ function CreateIssueDialog({
     priority: "P2" as IssuePriority,
     assigneeId: null as number | null,
     storyPoints: "",
+    estimateDays: "",
+    severity: "medium" as BugSeverity,
     labels: [] as string[],
     epicColor: EPIC_COLORS[0],
     startDate: null as string | null,
@@ -951,6 +1954,8 @@ function CreateIssueDialog({
     priority,
     assigneeId,
     storyPoints,
+    estimateDays,
+    severity,
     labels,
     epicColor,
     startDate,
@@ -1041,15 +2046,26 @@ function CreateIssueDialog({
             type: snap.type,
             description: snap.description.trim() || null,
             parent_id: snap.type === "epic" ? null : snap.parentId,
-            sprint_id: snap.type === "epic" ? null : snap.sprintId,
+            sprint_id: snap.type === "task" || snap.type === "bug" ? snap.sprintId : null,
             priority: snap.priority,
             assignee_id: snap.assigneeId,
             story_points:
-              snap.type === "story" || snap.type === "task"
+              snap.type === "story"
                 ? snap.storyPoints === ""
                   ? null
                   : Number(snap.storyPoints)
                 : null,
+            estimate_days:
+              snap.type === "task"
+                ? snap.estimateDays === ""
+                  ? null
+                  : Number(snap.estimateDays)
+                : null,
+            severity: snap.type === "bug" ? snap.severity : null,
+            environment: snap.type === "bug" ? null : null,
+            steps_to_reproduce: snap.type === "bug" ? null : null,
+            expected_result: snap.type === "bug" ? null : null,
+            actual_result: snap.type === "bug" ? null : null,
             labels: snap.labels,
             epic_color: snap.type === "epic" ? snap.epicColor : null,
             start_date: snap.startDate,
@@ -1070,6 +2086,15 @@ function CreateIssueDialog({
 
   if (!open) return null;
 
+  const typeAccent =
+    type === "epic"
+      ? epicColor
+      : type === "story"
+        ? "#10B981"
+        : type === "bug"
+          ? "#F43F5E"
+          : "#0EA5E9";
+
   const form = (
         <div
           className={cn(
@@ -1082,8 +2107,21 @@ function CreateIssueDialog({
           aria-modal={!nonModal}
           data-tour-dialog="create-issue"
         >
+          <div className="h-1 shrink-0" style={{ backgroundColor: typeAccent }} />
           <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3.5">
-            <h2 className="text-base font-semibold text-gray-900">Create issue</h2>
+            <div>
+              <h2 className="text-base font-semibold text-gray-900">Create issue</h2>
+              <p className="text-xs text-gray-400">
+                {TYPE_META.find((t) => t.type === type)?.label} ·{" "}
+                {type === "epic"
+                  ? "Define a large outcome"
+                  : type === "story"
+                    ? "Link to an epic"
+                    : type === "task"
+                      ? "Requires story & assignee"
+                      : "Defect under story or epic"}
+              </p>
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -1158,13 +2196,17 @@ function CreateIssueDialog({
                   ))}
                 </div>
               </div>
-            ) : (
+            ) : type === "story" ? (
               <div data-tour="issues-create-parent" data-has-epics={epics.length > 0 ? "true" : "false"}>
                 <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
                   Parent epic
                 </p>
                 {epics.length > 0 ? (
-                  <EpicSelect epics={epics} value={parentId} onChange={setParentId} />
+                  <EpicSelect
+                    epics={epics}
+                    value={parentEpicId}
+                    onChange={setParentEpicId}
+                  />
                 ) : (
                   <div className="flex items-center gap-2 rounded-lg border border-dashed border-violet-200 bg-violet-50/50 px-3 py-2.5 text-sm">
                     <TypeIcon type="epic" />
@@ -1177,9 +2219,59 @@ function CreateIssueDialog({
                   </div>
                 )}
               </div>
+            ) : type === "task" ? (
+              <div data-tour="issues-create-parent">
+                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  Parent story <span className="text-rose-500">*</span>
+                </p>
+                {stories.length > 0 ? (
+                  <StorySelect stories={stories} value={parentStoryId} onChange={setParentStoryId} />
+                ) : (
+                  <p className="rounded-lg border border-dashed border-emerald-200 bg-emerald-50/40 px-3 py-2.5 text-xs text-emerald-800">
+                    Create a story under an epic first.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3" data-tour="issues-create-parent">
+                <div>
+                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    Parent story
+                  </p>
+                  {stories.length > 0 ? (
+                    <StorySelect
+                      stories={stories}
+                      value={parentStoryId}
+                      onChange={(id) => {
+                        setParentStoryId(id);
+                        if (id != null) setParentEpicId(null);
+                      }}
+                    />
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-emerald-200 bg-emerald-50/40 px-3 py-2.5 text-xs text-emerald-800">
+                      No stories yet — link this bug directly to an epic below.
+                    </p>
+                  )}
+                </div>
+                {!parentStoryId ? (
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                      Or parent epic <span className="text-rose-500">*</span>
+                    </p>
+                    {epics.length > 0 ? (
+                      <EpicSelect epics={epics} value={parentEpicId} onChange={setParentEpicId} />
+                    ) : (
+                      <div className="flex items-center gap-2 rounded-lg border border-dashed border-violet-200 bg-violet-50/50 px-3 py-2.5 text-sm">
+                        <TypeIcon type="epic" />
+                        <span className="text-gray-600">Create an epic first</span>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             )}
 
-            {type !== "epic" ? (
+            {type === "task" || type === "bug" ? (
               <div data-tour="issues-create-sprint">
                 <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
                   Sprint
@@ -1204,7 +2296,13 @@ function CreateIssueDialog({
             <div className="grid grid-cols-2 gap-3">
               <div data-tour="issues-create-assignee">
                 <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
-                  Assignee
+                  {type === "task" || type === "bug" ? (
+                    <>
+                      Assignee <span className="text-rose-500">*</span>
+                    </>
+                  ) : (
+                    "Owner"
+                  )}
                 </p>
                 <MemberSelect members={members} value={assigneeId} onChange={setAssigneeId} />
               </div>
@@ -1213,18 +2311,25 @@ function CreateIssueDialog({
                   Priority
                 </p>
                 <PillSelect
+                  block
                   value={priority}
                   options={(["P0", "P1", "P2", "P3"] as const).map((p) => ({
                     value: p,
                     label: p,
+                    hint: PRIORITY_META[p].hint,
                   }))}
                   onChange={setPriority}
-                  renderValue={(p) => <Badge variant={priorityVariant(p)}>{p}</Badge>}
+                  renderValue={(p) => (
+                    <span className="inline-flex items-center gap-2.5">
+                      <PriorityBadge priority={p} large />
+                      <span className="text-sm font-medium text-gray-700">{PRIORITY_META[p].hint}</span>
+                    </span>
+                  )}
                 />
               </div>
             </div>
 
-            {type === "story" || type === "task" ? (
+            {type === "story" ? (
               <div data-tour="issues-create-points">
                 <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
                   Story points
@@ -1236,9 +2341,96 @@ function CreateIssueDialog({
                   value={storyPoints}
                   onChange={(e) => setStoryPoints(e.target.value)}
                   className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
-                  placeholder="e.g. 3"
+                  placeholder="e.g. 5"
                 />
               </div>
+            ) : null}
+
+            {type === "task" ? (
+              <div>
+                <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  Estimate (days)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  step={0.5}
+                  value={estimateDays}
+                  onChange={(e) => setEstimateDays(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
+                  placeholder="e.g. 2"
+                />
+              </div>
+            ) : null}
+
+            {type === "bug" ? (
+              <div>
+                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  Severity
+                </p>
+                <PillSelect
+                  value={severity}
+                  options={SEVERITY_OPTIONS}
+                  onChange={setSeverity}
+                  renderValue={(s) => (
+                    <Badge variant={s === "critical" || s === "high" ? "danger" : "warning"}>
+                      {SEVERITY_OPTIONS.find((o) => o.value === s)?.label ?? s}
+                    </Badge>
+                  )}
+                />
+              </div>
+            ) : null}
+
+            {type === "bug" ? (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    Environment
+                  </label>
+                  <input
+                    value={environment}
+                    onChange={(e) => setEnvironment(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
+                    placeholder="e.g. Production, Chrome 120"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    Steps to reproduce
+                  </label>
+                  <textarea
+                    value={stepsToReproduce}
+                    onChange={(e) => setStepsToReproduce(e.target.value)}
+                    rows={3}
+                    className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                      Expected result
+                    </label>
+                    <textarea
+                      value={expectedResult}
+                      onChange={(e) => setExpectedResult(e.target.value)}
+                      rows={3}
+                      className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                      Actual result
+                    </label>
+                    <textarea
+                      value={actualResult}
+                      onChange={(e) => setActualResult(e.target.value)}
+                      rows={3}
+                      className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              </>
             ) : null}
 
             <div data-tour="issues-create-labels">
@@ -1248,7 +2440,7 @@ function CreateIssueDialog({
               <LabelsInput value={labels} onChange={setLabels} />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div data-tour="issues-create-start">
                 <DateField label="Start date" value={startDate} onChange={setStartDate} />
               </div>
@@ -1283,7 +2475,14 @@ function CreateIssueDialog({
             <Button
               type="button"
               data-tour="issues-create-submit"
-              disabled={!title.trim() || createMutation.isPending}
+              disabled={
+                !title.trim() ||
+                createMutation.isPending ||
+                ((type === "task" || type === "bug") && assigneeId == null) ||
+                (type === "story" && parentEpicId == null) ||
+                (type === "task" && parentStoryId == null) ||
+                (type === "bug" && parentStoryId == null && parentEpicId == null)
+              }
               onClick={() => createMutation.mutate(undefined)}
             >
               {createMutation.isPending ? "Creating…" : "Create"}
@@ -1312,17 +2511,22 @@ function CreateIssueTrigger({
   label = "Create issue…",
   onClick,
   tourId,
+  className,
 }: {
   label?: string;
   onClick: () => void;
   tourId?: string;
+  className?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       data-tour={tourId}
-      className="flex w-full items-center gap-2 border-t border-dashed border-gray-200 bg-gray-50/70 px-3 py-2.5 text-left text-sm text-gray-500 transition hover:bg-primary/[0.04] hover:text-primary"
+      className={cn(
+        "flex w-full items-center gap-2 border-t border-dashed border-gray-200 bg-gray-50/70 px-3 py-2.5 text-left text-sm text-gray-500 transition hover:bg-primary/[0.04] hover:text-primary",
+        className,
+      )}
     >
       <Plus className="h-4 w-4" />
       {label}
@@ -1336,7 +2540,9 @@ function IssueDetailDrawer({
   members,
   sprints,
   epics,
+  stories,
   onClose,
+  onOpenIssue,
   onChanged,
   onDeleted,
 }: {
@@ -1345,7 +2551,9 @@ function IssueDetailDrawer({
   members: ProjectMember[];
   sprints: Sprint[];
   epics: Issue[];
+  stories: Issue[];
   onClose: () => void;
+  onOpenIssue?: (id: number) => void;
   onChanged: () => void;
   onDeleted: () => void;
 }) {
@@ -1354,6 +2562,10 @@ function IssueDetailDrawer({
     queryFn: () => api.get<Issue>(`/projects/${projectId}/issues/${issueId}`),
   });
   const issue = query.data;
+  const contextById = useMemo(() => {
+    if (!issue) return new Map<number, Issue>();
+    return new Map([...epics, ...stories, issue].map((i) => [i.id, i]));
+  }, [epics, stories, issue]);
   const [comment, setComment] = useState("");
   const [labels, setLabels] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1399,9 +2611,16 @@ function IssueDetailDrawer({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
-          <div className="flex items-center gap-2 text-sm text-gray-500">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-gray-500">
             {issue ? <TypeIcon type={issue.type} /> : null}
-            <span className="font-mono text-xs">{issue?.key ?? "…"}</span>
+            {issue && issue.type !== "epic" ? (
+              <IssueContextBadges
+                issue={issue}
+                epic={resolveEpic(issue, contextById)}
+                story={resolveStory(issue, contextById)}
+                onOpen={onOpenIssue}
+              />
+            ) : null}
           </div>
           <div className="flex items-center gap-1">
             {issue ? (
@@ -1438,6 +2657,12 @@ function IssueDetailDrawer({
             />
 
             <Section title="Classification">
+              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
+                  Reference ID
+                </p>
+                <p className="font-mono text-xs text-gray-600">{issue.key}</p>
+              </div>
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <p className="mb-1 text-[11px] text-gray-400">Type</p>
@@ -1477,15 +2702,24 @@ function IssueDetailDrawer({
                   />
                 </div>
                 <div>
-                  <p className="mb-1 text-[11px] text-gray-400">Priority</p>
+                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    Priority
+                  </p>
                   <PillSelect
+                    block
                     value={issue.priority}
                     options={(["P0", "P1", "P2", "P3"] as const).map((p) => ({
                       value: p,
                       label: p,
+                      hint: PRIORITY_META[p].hint,
                     }))}
-                    onChange={(priority) => saveMutation.mutate({ priority })}
-                    renderValue={(p) => <Badge variant={priorityVariant(p)}>{p}</Badge>}
+                    onChange={(p) => saveMutation.mutate({ priority: p })}
+                    renderValue={(p) => (
+                      <span className="inline-flex items-center gap-2.5">
+                        <PriorityBadge priority={p} large />
+                        <span className="text-sm font-medium text-gray-700">{PRIORITY_META[p].hint}</span>
+                      </span>
+                    )}
                   />
                 </div>
               </div>
@@ -1515,7 +2749,9 @@ function IssueDetailDrawer({
             <Section title="People">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">Assignee</p>
+                  <p className="mb-1.5 text-[11px] text-gray-400">
+                    {issue.type === "task" || issue.type === "bug" ? "Assignee" : "Owner"}
+                  </p>
                   <MemberSelect
                     members={members}
                     value={issue.assignee_id}
@@ -1561,23 +2797,89 @@ function IssueDetailDrawer({
                           ))}
                       </select>
                     </div>
-                    <div>
-                      <p className="mb-1.5 text-[11px] text-gray-400">Parent epic</p>
-                      <EpicSelect
-                        epics={epics.filter((e) => e.id !== issue.id)}
-                        value={
-                          issue.parent_id &&
-                          epics.some((e) => e.id === issue.parent_id)
-                            ? issue.parent_id
-                            : null
-                        }
-                        onChange={(id) =>
-                          id == null
-                            ? saveMutation.mutate({ clear_parent: true })
-                            : saveMutation.mutate({ parent_id: id })
-                        }
-                      />
-                    </div>
+                    {issue.type === "story" ? (
+                      <div>
+                        <p className="mb-1.5 text-[11px] text-gray-400">Parent epic</p>
+                        <EpicSelect
+                          epics={epics.filter((e) => e.id !== issue.id)}
+                          value={
+                            issue.parent_id && epics.some((e) => e.id === issue.parent_id)
+                              ? issue.parent_id
+                              : null
+                          }
+                          onChange={(id) =>
+                            id == null
+                              ? saveMutation.mutate({ clear_parent: true })
+                              : saveMutation.mutate({ parent_id: id })
+                          }
+                        />
+                      </div>
+                    ) : issue.type === "task" || issue.type === "bug" ? (
+                      <>
+                        <div>
+                          <p className="mb-1.5 text-[11px] text-gray-400">Parent story</p>
+                          <StorySelect
+                            stories={stories.filter((s) => s.id !== issue.id)}
+                            value={
+                              issue.parent_id && stories.some((s) => s.id === issue.parent_id)
+                                ? issue.parent_id
+                                : null
+                            }
+                            onChange={(id) => {
+                              if (id == null) {
+                                const directEpic =
+                                  issue.parent_id && epics.some((e) => e.id === issue.parent_id)
+                                    ? issue.parent_id
+                                    : null;
+                                if (directEpic) {
+                                  saveMutation.mutate({ parent_id: directEpic });
+                                } else {
+                                  saveMutation.mutate({ clear_parent: true });
+                                }
+                              } else {
+                                saveMutation.mutate({ parent_id: id });
+                              }
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <p className="mb-1.5 text-[11px] text-gray-400">
+                            {issue.parent_id && stories.some((s) => s.id === issue.parent_id)
+                              ? "Epic (via story)"
+                              : "Or parent epic directly"}
+                          </p>
+                          {issue.parent_id && stories.some((s) => s.id === issue.parent_id) ? (
+                            <div className="flex h-10 items-center gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 text-sm text-gray-600">
+                              <TypeIcon type="epic" />
+                              <span className="truncate">
+                                {(() => {
+                                  const story = stories.find((s) => s.id === issue.parent_id);
+                                  const epic = story?.parent_id
+                                    ? epics.find((e) => e.id === story.parent_id)
+                                    : null;
+                                  return epic ? epic.title : "—";
+                                })()}
+                              </span>
+                            </div>
+                          ) : (
+                            <EpicSelect
+                              epics={epics.filter((e) => e.id !== issue.id)}
+                              value={
+                                issue.parent_id && epics.some((e) => e.id === issue.parent_id)
+                                  ? issue.parent_id
+                                  : null
+                              }
+                              onChange={(id) =>
+                                id == null
+                                  ? saveMutation.mutate({ clear_parent: true })
+                                  : saveMutation.mutate({ parent_id: id })
+                              }
+                              emptyLabel="No parent epic"
+                            />
+                          )}
+                        </div>
+                      </>
+                    ) : null}
                   </>
                 ) : null}
                 {(issue.type === "story" || issue.type === "task") && (
@@ -1596,7 +2898,7 @@ function IssueDetailDrawer({
                     />
                   </div>
                 )}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <DateField
                     label="Start"
                     value={issue.start_date}
@@ -1643,7 +2945,6 @@ function IssueDetailDrawer({
                     {issue.children.map((child) => (
                       <div key={child.id} className="flex items-center gap-2 px-3 py-2 text-sm">
                         <TypeIcon type={child.type} />
-                        <span className="font-mono text-xs text-gray-400">{child.key}</span>
                         <span className="truncate">{child.title}</span>
                       </div>
                     ))}
@@ -1702,6 +3003,8 @@ function SprintHeader({
   collapsed,
   onToggle,
   onRefresh,
+  displayConfig,
+  onDisplayChange,
 }: {
   sprint: Sprint;
   projectId: number;
@@ -1709,6 +3012,8 @@ function SprintHeader({
   collapsed: boolean;
   onToggle: () => void;
   onRefresh: () => void;
+  displayConfig: SprintListDisplayConfig;
+  onDisplayChange: (config: SprintListDisplayConfig) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -1807,7 +3112,11 @@ function SprintHeader({
           {[formatDate(sprint.start_date), formatDate(sprint.end_date)].filter(Boolean).join(" – ") ||
             "No dates — click to set"}
         </button>
-        <span className="text-xs text-gray-400">{issueCount} issues</span>
+        <span className="text-xs text-gray-400">
+          {sprint.executable_total != null && sprint.executable_total > 0
+            ? `${sprint.executable_done ?? 0}/${sprint.executable_total} done (${sprint.progress_percent ?? 0}%)`
+            : `${issueCount} issues`}
+        </span>
         <div className="ml-auto flex items-center gap-2">
           {sprint.status === "planned" ? (
             <span className="relative group" data-tour="issues-start-sprint">
@@ -1836,6 +3145,7 @@ function SprintHeader({
               Complete sprint
             </Button>
           ) : null}
+          <SprintListDisplayMenu config={displayConfig} onChange={onDisplayChange} />
           <div ref={menuRef} className="relative">
             <button
               type="button"
@@ -1967,20 +3277,36 @@ function BacklogView({
   tourApiRef?: MutableRefObject<IssuesTourApi | null>;
   tourActive?: boolean;
 }) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({
-    epics: false,
-    backlog: false,
-  });
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ backlog: false });
+  const [backlogSubView, setBacklogSubView] = useState<"epics" | "sprints">("epics");
   const [expandedEpics, setExpandedEpics] = useState<Record<number, boolean>>({});
+  const [expandedStories, setExpandedStories] = useState<Record<number, boolean>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [selectedIssueIds, setSelectedIssueIds] = useState<Set<number>>(() => new Set());
+  const [bulkMovePending, setBulkMovePending] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<CreateDefaults>({
     sprintId: null,
     type: "task",
   });
   const [deleteTarget, setDeleteTarget] = useState<Issue | null>(null);
+  const [displayBySection, setDisplayBySection] = useState<Record<string, SprintListDisplayConfig>>(
+    () => loadSprintDisplayStore(projectId),
+  );
   const createDemoRef = useRef<CreateIssueTourDemo | null>(null);
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    saveSprintDisplayStore(projectId, displayBySection);
+  }, [projectId, displayBySection]);
+
+  function getSectionDisplay(section: string): SprintListDisplayConfig {
+    return displayBySection[section] ?? DEFAULT_SPRINT_LIST_DISPLAY;
+  }
+
+  function setSectionDisplay(section: string, config: SprintListDisplayConfig) {
+    setDisplayBySection((prev) => ({ ...prev, [section]: config }));
+  }
 
   function openCreate(defaults: CreateDefaults) {
     setCreateDefaults(defaults);
@@ -2003,8 +3329,10 @@ function BacklogView({
     if (!tourApiRef) return;
     tourApiRef.current = {
       goBacklog: () => {
-        setCollapsed((c) => ({ ...c, epics: false, backlog: false }));
+        setBacklogSubView("epics");
+        setCollapsed((c) => ({ ...c, backlog: false }));
       },
+      goSprints: () => setBacklogSubView("sprints"),
       openCreateEpic: () => openCreateFresh({ sprintId: null, type: "epic" }),
       openCreateStory: () => openCreateFresh({ sprintId: null, type: "story" }),
       closeCreate: () => setCreateOpen(false),
@@ -2029,20 +3357,28 @@ function BacklogView({
   }, [tourApiRef, createOpen]);
 
   const epics = issues.filter((i) => i.type === "epic");
+  const stories = issues.filter((i) => i.type === "story");
   const byId = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues]);
   const openSprints = sprints.filter((s) => s.status !== "completed");
+
+  function issuesIn(sprintId: number | null) {
+    return issues.filter(
+      (i) => (i.type === "task" || i.type === "bug") && (i.sprint_id ?? null) === sprintId,
+    );
+  }
+
+  const sortableIssueIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const sprint of openSprints) {
+      ids.push(...issuesIn(sprint.id).map((i) => `issue-${i.id}`));
+    }
+    ids.push(...issuesIn(null).map((i) => `issue-${i.id}`));
+    return ids;
+  }, [issues, openSprints]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   function sectionKey(sprintId: number | null) {
     return sprintId == null ? "backlog" : `sprint-${sprintId}`;
-  }
-
-  function issuesIn(sprintId: number | null) {
-    return issues.filter((i) => i.type !== "epic" && (i.sprint_id ?? null) === sprintId);
-  }
-
-  function epicChildren(epicId: number) {
-    return issues.filter((i) => i.type !== "epic" && i.parent_id === epicId);
   }
 
   const createSprint = useMutation({
@@ -2057,15 +3393,79 @@ function BacklogView({
     onError: (error: Error) => toast.error(error.message),
   });
 
+  function toggleIssueSelection(issueId: number) {
+    setSelectedIssueIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(issueId)) next.delete(issueId);
+      else next.add(issueId);
+      return next;
+    });
+  }
+
+  function clearIssueSelection() {
+    setSelectedIssueIds(new Set());
+  }
+
+  async function moveIssuesToDestination(
+    issueIds: number[],
+    targetSprintId: number | null,
+    anchorAfterId: number | null = null,
+    singleBeforeId: number | null = null,
+    singleAfterId: number | null = null,
+    toastMessage?: string,
+  ) {
+    if (issueIds.length === 0) return;
+
+    if (issueIds.length === 1) {
+      await api.patch(`/projects/${projectId}/issues/${issueIds[0]}/rank`, {
+        sprint_id: targetSprintId,
+        clear_sprint: targetSprintId == null,
+        before_id: singleBeforeId,
+        after_id: singleAfterId,
+      });
+    } else {
+      await rankIssueBatch(projectId, issueIds, targetSprintId, anchorAfterId);
+    }
+
+    const dest = destinationLabel(targetSprintId, sprints);
+    toast.success(
+      toastMessage ??
+        (issueIds.length === 1
+          ? `Moved to ${dest}`
+          : `Moved ${issueIds.length} issues to ${dest}`),
+    );
+    clearIssueSelection();
+    await queryClient.invalidateQueries({ queryKey: ["project-issues", projectId] });
+    onRefresh();
+  }
+
+  async function bulkMoveSelected(targetSprintId: number | null) {
+    const ids = orderedIssueIds(issues, selectedIssueIds);
+    if (ids.length === 0) return;
+    setBulkMovePending(true);
+    try {
+      await moveIssuesToDestination(ids, targetSprintId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Move failed");
+    } finally {
+      setBulkMovePending(false);
+    }
+  }
+
   async function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
     const { active, over } = event;
-    if (!over) return;
+    if (!over || active.id === over.id) return;
     const activeIssue = (active.data.current as { issue?: Issue } | undefined)?.issue;
     if (!activeIssue) return;
 
+    const movingIds =
+      selectedIssueIds.has(activeIssue.id) && selectedIssueIds.size > 1
+        ? orderedIssueIds(issues, selectedIssueIds)
+        : [activeIssue.id];
+
     const overId = String(over.id);
-    let targetSprintId: number | null = activeIssue.sprint_id;
+    let targetSprintId: number | null = activeIssue.sprint_id ?? null;
     let beforeId: number | null = null;
     let afterId: number | null = null;
 
@@ -2076,28 +3476,50 @@ function BacklogView({
       const overIssueId = Number(overId.replace("issue-", ""));
       const overIssue = issues.find((i) => i.id === overIssueId);
       if (!overIssue) return;
-      targetSprintId = overIssue.sprint_id;
-      const list = issuesIn(targetSprintId).map((i) => i.id);
-      const oldIndex = list.indexOf(activeIssue.id);
-      const newIndex = list.indexOf(overIssueId);
-      if (oldIndex >= 0 && newIndex >= 0) {
-        const next = arrayMove(list, oldIndex, newIndex);
-        const idx = next.indexOf(activeIssue.id);
-        beforeId = idx > 0 ? next[idx - 1] : null;
-        afterId = idx < next.length - 1 ? next[idx + 1] : null;
+      targetSprintId = overIssue.sprint_id ?? null;
+      if (movingIds.length === 1) {
+        const list = issuesIn(targetSprintId).map((i) => i.id);
+        const oldIndex = list.indexOf(activeIssue.id);
+        const newIndex = list.indexOf(overIssueId);
+        if (
+          oldIndex >= 0 &&
+          newIndex >= 0 &&
+          (activeIssue.sprint_id ?? null) === targetSprintId
+        ) {
+          const next = arrayMove(list, oldIndex, newIndex);
+          const idx = next.indexOf(activeIssue.id);
+          beforeId = idx > 0 ? next[idx - 1] : null;
+          afterId = idx < next.length - 1 ? next[idx + 1] : null;
+        } else {
+          afterId = overIssueId;
+        }
       } else {
         afterId = overIssueId;
       }
+    } else {
+      return;
     }
 
+    const allSameSprint = movingIds.every((id) => {
+      const issue = issues.find((i) => i.id === id);
+      return issue && (issue.sprint_id ?? null) === targetSprintId;
+    });
+    if (movingIds.length === 1 && allSameSprint && beforeId == null && afterId == null) return;
+    if (movingIds.length > 1 && allSameSprint) return;
+
     try {
-      await api.patch(`/projects/${projectId}/issues/${activeIssue.id}/rank`, {
-        sprint_id: targetSprintId,
-        clear_sprint: targetSprintId == null,
-        before_id: beforeId,
-        after_id: afterId,
-      });
-      await queryClient.invalidateQueries({ queryKey: ["project-issues", projectId] });
+      const reorderedOnly =
+        movingIds.length === 1 &&
+        allSameSprint &&
+        (beforeId != null || afterId != null);
+      await moveIssuesToDestination(
+        movingIds,
+        targetSprintId,
+        afterId,
+        beforeId,
+        movingIds.length === 1 ? afterId : null,
+        reorderedOnly ? "Issue reordered" : undefined,
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Reorder failed");
     }
@@ -2107,41 +3529,80 @@ function BacklogView({
     ? issues.find((i) => i.id === Number(activeId.replace("issue-", "")))
     : null;
 
+  const draggingIds =
+    activeIssue && selectedIssueIds.has(activeIssue.id) && selectedIssueIds.size > 1
+      ? orderedIssueIds(issues, selectedIssueIds)
+      : activeIssue
+        ? [activeIssue.id]
+        : [];
+
   return (
     <>
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCorners}
+        collisionDetection={pointerWithin}
         onDragStart={(e) => setActiveId(String(e.active.id))}
         onDragEnd={handleDragEnd}
       >
         <div className="space-y-4">
-          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
             <button
               type="button"
-              onClick={() => setCollapsed((c) => ({ ...c, epics: !c.epics }))}
-              className="flex w-full items-center gap-2 border-b border-gray-100 px-4 py-3 text-left"
-            >
-              {collapsed.epics ? (
-                <ChevronRight className="h-4 w-4" />
-              ) : (
-                <ChevronDown className="h-4 w-4" />
+              data-tour="issues-backlog-epics"
+              onClick={() => setBacklogSubView("epics")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                backlogSubView === "epics"
+                  ? "bg-white text-violet-700 shadow-sm"
+                  : "text-gray-500 hover:text-gray-800",
               )}
-              <span className="text-sm font-semibold text-gray-900">Epics</span>
-              <span className="text-xs text-gray-400">{epics.length}</span>
+            >
+              <Zap className="h-4 w-4" />
+              Epics
+              <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
+                {epics.length}
+              </span>
             </button>
-            {!collapsed.epics ? (
+            <button
+              type="button"
+              data-tour="issues-backlog-sprints"
+              onClick={() => setBacklogSubView("sprints")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                backlogSubView === "sprints"
+                  ? "bg-white text-indigo-700 shadow-sm"
+                  : "text-gray-500 hover:text-gray-800",
+              )}
+            >
+              <Columns3 className="h-4 w-4" />
+              Sprints
+              <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                {openSprints.length}
+              </span>
+            </button>
+          </div>
+
+          {backlogSubView === "epics" ? (
+          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+            <div className="border-b border-gray-100 px-4 py-3">
+              <h3 className="text-sm font-semibold text-gray-900">Epic hierarchy</h3>
+              <p className="text-xs text-gray-400">Plan outcomes → stories → tasks & bugs</p>
+            </div>
               <div>
+                {epics.length > 0 ? <HierarchyFlowLegend /> : null}
                 {epics.length === 0 ? (
                   <EmptyState>No epics yet</EmptyState>
                 ) : (
-                  epics.map((epic) => {
+                  epics.map((epic, epicIndex) => {
                     const total = epic.child_count || 0;
                     const done = epic.child_done_count || 0;
-                    const pct = total ? Math.round((done / total) * 100) : 0;
+                    const pct = epic.progress_percent ?? (total ? Math.round((done / total) * 100) : 0);
                     const color = epic.epic_color || "#6366F1";
-                    const open = expandedEpics[epic.id] ?? false;
-                    const children = epicChildren(epic.id);
+                    const epicStories = storiesUnderEpic(issues, epic.id);
+                    const directChildren = directEpicChildren(issues, epic.id);
+                    const hasTree = epicStories.length > 0 || directChildren.length > 0;
+                    const open = expandedEpics[epic.id] ?? hasTree;
+                    const epicRef = hierarchyRefLabel("epic", epicIndex + 1);
                     return (
                       <div key={epic.id} className="border-b border-gray-100 last:border-0">
                         <div
@@ -2154,6 +3615,7 @@ function BacklogView({
                               setExpandedEpics((e) => ({ ...e, [epic.id]: !open }))
                             }
                             className="rounded p-0.5 text-gray-400 hover:bg-gray-100"
+                            aria-label={open ? "Collapse epic" : "Expand epic"}
                           >
                             {open ? (
                               <ChevronDown className="h-4 w-4" />
@@ -2164,22 +3626,17 @@ function BacklogView({
                           <button
                             type="button"
                             onClick={() => onOpen(epic.id)}
-                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           >
                             <TypeIcon type="epic" />
-                            <span className="font-mono text-xs text-gray-400">{epic.key}</span>
+                            <HierarchyLevelPill type="epic" />
+                            <HierarchyRefBadge label={epicRef} type="epic" />
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900">
                               {epic.title}
                             </span>
-                            <span className="shrink-0 text-xs tabular-nums text-gray-500">
-                              {done}/{total} done
-                            </span>
-                            <span className="h-2 w-24 overflow-hidden rounded-full bg-gray-100">
-                              <span
-                                className="block h-full rounded-full transition-all"
-                                style={{ width: `${pct}%`, backgroundColor: color }}
-                              />
-                            </span>
+                            <div className="hidden w-36 shrink-0 sm:block">
+                              <ProgressBar done={done} total={total} percent={pct} />
+                            </div>
                           </button>
                           <button
                             type="button"
@@ -2194,45 +3651,115 @@ function BacklogView({
                           </button>
                         </div>
                         {open ? (
-                          <div className="bg-gray-50/50 pb-1 pl-6">
-                            {children.length === 0 ? (
-                              <p className="px-4 py-3 text-xs text-gray-400">No child issues yet</p>
+                          <div
+                            className="relative bg-gray-50/40 pb-1 pt-1"
+                            style={{ borderLeft: `3px solid ${color}55`, marginLeft: 26 }}
+                          >
+                            {!hasTree ? (
+                              <p className="px-4 py-3 text-xs text-gray-400">
+                                No stories yet — add a story, then break it into tasks
+                              </p>
                             ) : (
-                              children.map((child) => (
-                                <div
-                                  key={child.id}
-                                  className="group flex w-full items-center gap-2 border-t border-gray-100 px-4 py-2.5 text-sm hover:bg-white"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpen(child.id)}
-                                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                  >
-                                    <TypeIcon type={child.type} />
-                                    <span className="font-mono text-xs text-gray-400">
-                                      {child.key}
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate">{child.title}</span>
-                                    <Badge variant={priorityVariant(child.priority)}>
-                                      {child.priority}
-                                    </Badge>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="Delete"
-                                    className="rounded-md p-1.5 text-gray-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setDeleteTarget(child);
-                                    }}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                              ))
+                              <div
+                                className="relative ml-5 space-y-0.5 border-l-2 pl-5"
+                                style={{ borderColor: `${color}40` }}
+                              >
+                                {epicStories.map((story, storyIndex) => {
+                                  const tasks = tasksUnderStory(issues, story.id);
+                                  const storyOpen = expandedStories[story.id] ?? true;
+                                  const storyRef = hierarchyRefLabel("story", storyIndex + 1);
+                                  return (
+                                    <div key={story.id} className="pb-1">
+                                      <EpicTreeIssueRow
+                                        issue={story}
+                                        tier="story"
+                                        hierarchyRef={storyRef}
+                                        epicColor={color}
+                                        onOpen={onOpen}
+                                        onDelete={setDeleteTarget}
+                                        leading={
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setExpandedStories((s) => ({
+                                                ...s,
+                                                [story.id]: !storyOpen,
+                                              }))
+                                            }
+                                            className="rounded p-0.5 text-gray-400 hover:bg-gray-100"
+                                            aria-label={
+                                              storyOpen ? "Collapse story" : "Expand story"
+                                            }
+                                          >
+                                            {storyOpen ? (
+                                              <ChevronDown className="h-3.5 w-3.5" />
+                                            ) : (
+                                              <ChevronRight className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        }
+                                      />
+                                      {storyOpen ? (
+                                        <div
+                                          className="relative ml-5 space-y-0.5 border-l-2 border-dashed pl-5"
+                                          style={{ borderColor: `${color}28` }}
+                                        >
+                                          {tasks.length === 0 ? (
+                                            <p className="py-2 text-[11px] text-gray-400">
+                                              No tasks under {storyRef} yet
+                                            </p>
+                                          ) : (
+                                            tasks.map((task, taskIndex) => (
+                                              <EpicTreeIssueRow
+                                                key={task.id}
+                                                issue={task}
+                                                tier={task.type === "bug" ? "bug" : "task"}
+                                                hierarchyRef={hierarchyRefLabel(
+                                                  task.type,
+                                                  taskIndex + 1,
+                                                )}
+                                                parentRef={storyRef}
+                                                epicColor={color}
+                                                onOpen={onOpen}
+                                                onDelete={setDeleteTarget}
+                                              />
+                                            ))
+                                          )}
+                                          <CreateIssueTrigger
+                                            label={`Create task under ${storyRef}…`}
+                                            className="rounded-md border-gray-200/80 bg-white/70 text-xs"
+                                            onClick={() =>
+                                              openCreate({
+                                                sprintId: null,
+                                                type: "task",
+                                                parentId: story.id,
+                                              })
+                                            }
+                                          />
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
+                                {directChildren.map((child, childIndex) => (
+                                  <EpicTreeIssueRow
+                                    key={child.id}
+                                    issue={child}
+                                    tier={child.type === "bug" ? "bug" : "task"}
+                                    hierarchyRef={hierarchyRefLabel(
+                                      child.type,
+                                      childIndex + 1,
+                                    )}
+                                    epicColor={color}
+                                    onOpen={onOpen}
+                                    onDelete={setDeleteTarget}
+                                  />
+                                ))}
+                              </div>
                             )}
                             <CreateIssueTrigger
-                              label="Create child issue…"
+                              label={`Create story under ${epicRef}…`}
+                              className="ml-5 mt-1 rounded-md border-gray-200/80 bg-white/60 text-xs"
                               onClick={() =>
                                 openCreate({
                                   sprintId: null,
@@ -2253,8 +3780,49 @@ function BacklogView({
                   onClick={() => openCreate({ sprintId: null, type: "epic" })}
                 />
               </div>
-            ) : null}
           </section>
+          ) : (
+          <>
+          {selectedIssueIds.size > 0 ? (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary/25 bg-primary/[0.05] px-4 py-3">
+              <span className="text-sm font-medium text-gray-800">
+                {selectedIssueIds.size} selected
+              </span>
+              <label className="flex items-center gap-2 text-sm text-gray-600">
+                Move to
+                <select
+                  disabled={bulkMovePending}
+                  defaultValue=""
+                  className="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-sm"
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    e.target.value = "";
+                    if (!value) return;
+                    void bulkMoveSelected(value === "backlog" ? null : Number(value));
+                  }}
+                >
+                  <option value="" disabled>
+                    Choose destination…
+                  </option>
+                  <option value="backlog">Backlog</option>
+                  {openSprints.map((sprint) => (
+                    <option key={sprint.id} value={sprint.id}>
+                      {sprint.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={bulkMovePending}
+                onClick={clearIssueSelection}
+              >
+                Clear selection
+              </Button>
+            </div>
+          ) : null}
 
           <div className="flex justify-end">
             <Button
@@ -2278,28 +3846,28 @@ function BacklogView({
             </div>
           ) : null}
 
-          {openSprints.map((sprint, sprintIndex) => {
-            const key = sectionKey(sprint.id);
-            const list = issuesIn(sprint.id);
-            return (
-              <section
-                key={sprint.id}
-                data-tour={sprintIndex === 0 ? "issues-sprint-section" : undefined}
-                className="overflow-hidden rounded-xl border border-gray-200 bg-white"
-              >                <SprintHeader
-                  sprint={sprint}
-                  projectId={projectId}
-                  issueCount={list.length}
-                  collapsed={Boolean(collapsed[key])}
-                  onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-                  onRefresh={onRefresh}
-                />
-                {!collapsed[key] ? (
-                  <div>
-                    <SortableContext
-                      items={list.map((i) => `issue-${i.id}`)}
-                      strategy={verticalListSortingStrategy}
-                    >
+          <SortableContext items={sortableIssueIds} strategy={verticalListSortingStrategy}>
+            {openSprints.map((sprint, sprintIndex) => {
+              const key = sectionKey(sprint.id);
+              const list = issuesIn(sprint.id);
+              return (
+                <section
+                  key={sprint.id}
+                  data-tour={sprintIndex === 0 ? "issues-sprint-section" : undefined}
+                  className="overflow-hidden rounded-xl border border-gray-200 bg-white"
+                >
+                  <SprintHeader
+                    sprint={sprint}
+                    projectId={projectId}
+                    issueCount={list.length}
+                    collapsed={Boolean(collapsed[key])}
+                    onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+                    onRefresh={onRefresh}
+                    displayConfig={getSectionDisplay(key)}
+                    onDisplayChange={(config) => setSectionDisplay(key, config)}
+                  />
+                  {!collapsed[key] ? (
+                    <IssueDropSection sectionId={`sprint-${sprint.id}`} minHeight>
                       {list.length === 0 ? (
                         <EmptyState>Empty sprint — drag issues here</EmptyState>
                       ) : (
@@ -2309,41 +3877,47 @@ function BacklogView({
                             issue={issue}
                             onOpen={onOpen}
                             epic={resolveEpic(issue, byId)}
+                            story={resolveStory(issue, byId)}
                             onDelete={setDeleteTarget}
+                            selected={selectedIssueIds.has(issue.id)}
+                            onToggleSelect={toggleIssueSelection}
+                            display={getSectionDisplay(key)}
                           />
                         ))
                       )}
-                    </SortableContext>
-                    <CreateIssueTrigger
-                      onClick={() => openCreate({ sprintId: sprint.id, type: "task" })}
-                    />
-                  </div>
-                ) : null}
-              </section>
-            );
-          })}
+                      <CreateIssueTrigger
+                        onClick={() => openCreate({ sprintId: sprint.id, type: "task" })}
+                      />
+                    </IssueDropSection>
+                  ) : null}
+                </section>
+              );
+            })}
 
-          <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => ({ ...c, backlog: !c.backlog }))}
-              className="flex w-full items-center gap-2 border-b border-gray-100 px-4 py-3 text-left"
-            >
-              {collapsed.backlog ? (
-                <ChevronRight className="h-4 w-4" />
-              ) : (
-                <ChevronDown className="h-4 w-4" />
-              )}
-              <LayoutList className="h-4 w-4 text-gray-400" />
-              <span className="text-sm font-semibold text-gray-900">Backlog</span>
-              <span className="text-xs text-gray-400">{issuesIn(null).length}</span>
-            </button>
-            {!collapsed.backlog ? (
-              <div>
-                <SortableContext
-                  items={issuesIn(null).map((i) => `issue-${i.id}`)}
-                  strategy={verticalListSortingStrategy}
+            <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+              <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => setCollapsed((c) => ({ ...c, backlog: !c.backlog }))}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
+                  {collapsed.backlog ? (
+                    <ChevronRight className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0" />
+                  )}
+                  <LayoutList className="h-4 w-4 shrink-0 text-gray-400" />
+                  <span className="text-sm font-semibold text-gray-900">Backlog</span>
+                  <span className="text-xs text-gray-400">tasks & bugs</span>
+                  <span className="text-xs text-gray-400">{issuesIn(null).length}</span>
+                </button>
+                <SprintListDisplayMenu
+                  config={getSectionDisplay("backlog")}
+                  onChange={(config) => setSectionDisplay("backlog", config)}
+                />
+              </div>
+              {!collapsed.backlog ? (
+                <IssueDropSection sectionId="backlog" minHeight>
                   {issuesIn(null).length === 0 ? (
                     <EmptyState>Backlog is empty</EmptyState>
                   ) : (
@@ -2353,23 +3927,40 @@ function BacklogView({
                         issue={issue}
                         onOpen={onOpen}
                         epic={resolveEpic(issue, byId)}
+                        story={resolveStory(issue, byId)}
                         onDelete={setDeleteTarget}
+                        selected={selectedIssueIds.has(issue.id)}
+                        onToggleSelect={toggleIssueSelection}
+                        display={getSectionDisplay("backlog")}
                       />
                     ))
                   )}
-                </SortableContext>
-                <CreateIssueTrigger
-                  onClick={() => openCreate({ sprintId: null, type: "task" })}
-                />
-              </div>
-            ) : null}
-          </section>
+                  <CreateIssueTrigger
+                    onClick={() => openCreate({ sprintId: null, type: "task" })}
+                  />
+                </IssueDropSection>
+              ) : null}
+            </section>
+          </SortableContext>
+          </>
+          )}
         </div>
         <DragOverlay>
           {activeIssue ? (
             <div className="rounded border border-primary/30 bg-white px-3 py-2 text-sm shadow-lg">
-              <span className="font-mono text-xs text-gray-400">{activeIssue.key}</span>{" "}
-              {activeIssue.title}
+              <div className="flex items-center gap-2">
+                {draggingIds.length > 1 ? (
+                  <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-white">
+                    {draggingIds.length}
+                  </span>
+                ) : null}
+                <span>{activeIssue.title}</span>
+              </div>
+              {draggingIds.length > 1 ? (
+                <p className="mt-1 text-xs text-gray-500">
+                  Moving {draggingIds.length} selected issues
+                </p>
+              ) : null}
             </div>
           ) : null}
         </DragOverlay>
@@ -2382,6 +3973,7 @@ function BacklogView({
         members={members}
         sprints={sprints}
         epics={epics}
+        stories={stories}
         defaults={createDefaults}
         onCreated={onRefresh}
         nonModal={tourActive}
@@ -2400,14 +3992,21 @@ function BacklogView({
 function BoardCard({
   issue,
   onOpen,
+  epic,
+  story,
 }: {
   issue: Issue;
   onOpen: (id: number) => void;
+  epic?: Issue | null;
+  story?: Issue | null;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: `issue-${issue.id}`,
     data: { issue },
   });
+  const typeMeta = TYPE_META.find((t) => t.type === issue.type);
+  const status = statusMeta(issue.status);
+
   return (
     <div
       ref={setNodeRef}
@@ -2415,201 +4014,68 @@ function BoardCard({
         transform: CSS.Transform.toString(transform),
         transition,
         borderLeftWidth: 3,
-        borderLeftColor: issue.epic_color || "#cbd5e1",
+        borderLeftColor:
+          issue.type === "bug" ? "#F43F5E" : issue.epic_color || "#0EA5E9",
       }}
       className={cn(
-        "cursor-pointer rounded-lg border border-gray-200 bg-white p-2.5 shadow-sm hover:bg-primary/[0.02]",
-        isDragging && "opacity-40",
+        "cursor-grab rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition hover:border-primary/30 hover:shadow-md active:cursor-grabbing",
+        isDragging && "opacity-40 ring-2 ring-primary/20",
+        issue.status === "blocked" && "bg-rose-50/30",
       )}
       onClick={() => onOpen(issue.id)}
       {...attributes}
       {...listeners}
     >
-      <div className="mb-1 flex items-start justify-between gap-2">
-        <span className="font-mono text-[11px] text-gray-400">{issue.key}</span>
-        {issue.story_points != null ? (
-          <span className="rounded bg-gray-100 px-1 text-[10px] font-medium text-gray-600">
-            {issue.story_points}
+      <div className="mb-2 flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+              typeMeta?.activeClass,
+            )}
+          >
+            <TypeIcon type={issue.type} />
+            {typeMeta?.label}
           </span>
+        </div>
+        <Badge variant={priorityVariant(issue.priority)}>{issue.priority}</Badge>
+      </div>
+      <p className="line-clamp-2 text-sm font-medium leading-snug text-gray-900">{issue.title}</p>
+      {(story || epic) && issue.type !== "epic" ? (
+        <div className="mt-2">
+          <IssueContextBadges issue={issue} epic={epic} story={story} onOpen={onOpen} />
+        </div>
+      ) : null}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-2">
+        <span
+          className={cn(
+            "inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium",
+            status.className,
+          )}
+        >
+          {status.label}
+        </span>
+        {issue.estimate_days != null ? (
+          <span className="text-[10px] text-gray-500">{issue.estimate_days}d</span>
+        ) : issue.story_points != null ? (
+          <span className="text-[10px] text-gray-500">{issue.story_points} pts</span>
         ) : null}
-      </div>
-      <p className="line-clamp-2 text-sm font-medium text-gray-900">{issue.title}</p>
-      <div className="mt-2 flex items-center justify-between">
-        <div className="flex flex-wrap gap-1">
-          {issue.labels.slice(0, 2).map((label) => (
-            <span
-              key={label}
-              className="rounded bg-primary/5 px-1.5 py-0.5 text-[10px] text-primary"
-            >
-              {label}
-            </span>
-          ))}
-        </div>
-        {issue.assignee_name ? (
-          <UserAvatar name={issue.assignee_name} size="sm" />
-        ) : (
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-300">
-            <Plus className="h-3 w-3" />
+        {issue.type === "bug" && issue.severity ? (
+          <Badge variant={severityVariant(issue.severity)} className="text-[10px]">
+            {issue.severity}
+          </Badge>
+        ) : null}
+        {issue.labels.slice(0, 1).map((label) => (
+          <span
+            key={label}
+            className="rounded bg-primary/5 px-1.5 py-0.5 text-[10px] text-primary"
+          >
+            {label}
           </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function TimelineView({
-  projectId,
-  onOpen,
-}: {
-  projectId: number;
-  onOpen: (id: number) => void;
-}) {
-  const query = useQuery({
-    queryKey: ["project-timeline", projectId],
-    queryFn: () => api.get<TimelineRead>(`/projects/${projectId}/issues/timeline`),
-  });
-
-  const data = query.data;
-  if (query.isLoading) return <p className="text-sm text-gray-400">Loading timeline…</p>;
-  if (!data || data.issues.length === 0) {
-    return (
-      <EmptyState>
-        No epics with dates yet. Set start/due dates on epics and stories to see the timeline.
-      </EmptyState>
-    );
-  }
-
-  const allDates = data.issues
-    .flatMap((i) => {
-      const childDates = i.children.flatMap((c) => [c.start_date, c.due_date]);
-      return [i.start_date, i.due_date, ...childDates];
-    })
-    .filter(Boolean) as string[];
-
-  const min = allDates.length
-    ? new Date(Math.min(...allDates.map((d) => new Date(d).getTime())))
-    : new Date();
-  const max = allDates.length
-    ? new Date(Math.max(...allDates.map((d) => new Date(d).getTime())))
-    : new Date(min.getTime() + 30 * 86400000);
-  min.setDate(min.getDate() - 7);
-  max.setDate(max.getDate() + 14);
-  const span = Math.max(1, max.getTime() - min.getTime());
-
-  function leftPct(date: string | null) {
-    if (!date) return 0;
-    return ((new Date(date).getTime() - min.getTime()) / span) * 100;
-  }
-  function widthPct(start: string | null, end: string | null) {
-    if (!start && !end) return 8;
-    const s = new Date(start || end!).getTime();
-    const e = new Date(end || start!).getTime();
-    return Math.max(2, ((e - s) / span) * 100);
-  }
-
-  const months: Date[] = [];
-  const cursor = new Date(min.getFullYear(), min.getMonth(), 1);
-  while (cursor <= max) {
-    months.push(new Date(cursor));
-    cursor.setMonth(cursor.getMonth() + 1);
-  }
-
-  return (
-    <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
-      <div className="min-w-[720px]">
-        <div className="flex border-b border-gray-100">
-          <div className="w-48 shrink-0 border-r border-gray-100 px-3 py-2 text-xs font-semibold text-gray-500">
-            Epic / Story
-          </div>
-          <div className="relative flex-1">
-            <div className="flex h-8">
-              {months.map((m) => (
-                <div
-                  key={m.toISOString()}
-                  className="border-r border-gray-50 px-1 text-[10px] text-gray-400"
-                  style={{
-                    width: `${widthPct(
-                      new Date(m.getFullYear(), m.getMonth(), 1).toISOString().slice(0, 10),
-                      new Date(m.getFullYear(), m.getMonth() + 1, 0).toISOString().slice(0, 10),
-                    )}%`,
-                    minWidth: 48,
-                  }}
-                >
-                  {m.toLocaleDateString(undefined, { month: "short", year: "2-digit" })}
-                </div>
-              ))}
-            </div>
-            {data.sprints
-              .filter((s) => s.start_date)
-              .map((s) => (
-                <div
-                  key={s.id}
-                  className="pointer-events-none absolute bottom-0 top-0 border-l border-dashed border-indigo-300"
-                  style={{ left: `${leftPct(s.start_date)}%` }}
-                  title={s.name}
-                >
-                  <span className="absolute left-0.5 top-0 text-[9px] text-indigo-500">{s.name}</span>
-                </div>
-              ))}
-          </div>
-        </div>
-        {data.issues.map((epic) => (
-          <div key={epic.id} className="border-b border-gray-50">
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={() => onOpen(epic.id)}
-                className="w-48 shrink-0 truncate border-r border-gray-50 px-3 py-2.5 text-left text-sm font-medium text-gray-900 hover:text-primary"
-              >
-                {epic.key} {epic.title}
-              </button>
-              <div className="relative h-9 flex-1">
-                {(epic.start_date || epic.due_date) && (
-                  <button
-                    type="button"
-                    onClick={() => onOpen(epic.id)}
-                    className="absolute top-1.5 h-6 rounded-md px-2 text-[11px] font-medium text-white shadow-sm"
-                    style={{
-                      left: `${leftPct(epic.start_date || epic.due_date)}%`,
-                      width: `${widthPct(epic.start_date, epic.due_date)}%`,
-                      backgroundColor: epic.epic_color || "#6366F1",
-                      minWidth: 24,
-                    }}
-                  >
-                    <span className="truncate">{epic.key}</span>
-                  </button>
-                )}
-              </div>
-            </div>
-            {epic.children.map((story) => (
-              <div key={story.id} className="flex items-center bg-gray-50/40">
-                <button
-                  type="button"
-                  onClick={() => onOpen(story.id)}
-                  className="w-48 shrink-0 truncate border-r border-gray-50 py-2 pl-6 pr-3 text-left text-xs text-gray-600 hover:text-primary"
-                >
-                  {story.key} {story.title}
-                </button>
-                <div className="relative h-7 flex-1">
-                  {(story.start_date || story.due_date) && (
-                    <button
-                      type="button"
-                      onClick={() => onOpen(story.id)}
-                      className="absolute top-1 h-5 rounded px-1.5 text-[10px] text-white"
-                      style={{
-                        left: `${leftPct(story.start_date || story.due_date)}%`,
-                        width: `${widthPct(story.start_date, story.due_date)}%`,
-                        backgroundColor: epic.epic_color || "#94a3b8",
-                        opacity: 0.85,
-                        minWidth: 16,
-                      }}
-                    />
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
         ))}
+        <span className="ml-auto">
+          <AssigneeAvatar issue={issue} />
+        </span>
       </div>
     </div>
   );
@@ -2617,22 +4083,26 @@ function TimelineView({
 
 function BoardViewFixed({
   projectId,
+  issues,
   sprints,
   members,
   onOpen,
   onRefresh,
 }: {
   projectId: number;
+  issues: Issue[];
   sprints: Sprint[];
   members: ProjectMember[];
   onOpen: (id: number) => void;
   onRefresh: () => void;
 }) {
+  const byId = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues]);
   const activeSprint = sprints.find((s) => s.status === "active");
   const [sprintId, setSprintId] = useState<number | "backlog" | null>(null);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<IssueType | "">("");
   const [assigneeFilter, setAssigneeFilter] = useState<number | null>(null);
+  const [priorityFilter, setPriorityFilter] = useState<IssuePriority | "">("");
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const resolvedSprintId =
@@ -2662,38 +4132,68 @@ function BoardViewFixed({
         }
         if (typeFilter && issue.type !== typeFilter) return false;
         if (assigneeFilter != null && issue.assignee_id !== assigneeFilter) return false;
+        if (priorityFilter && issue.priority !== priorityFilter) return false;
         return true;
       }),
     }));
-  }, [boardQuery.data, search, typeFilter, assigneeFilter]);
+  }, [boardQuery.data, search, typeFilter, assigneeFilter, priorityFilter]);
+
+  const sortableBoardIds = useMemo(
+    () => columns.flatMap((col) => col.issues.map((issue) => `issue-${issue.id}`)),
+    [columns],
+  );
 
   async function handleDragEnd(event: DragEndEvent) {
     setActiveId(null);
     const { active, over } = event;
-    if (!over) return;
+    if (!over || active.id === over.id) return;
     const activeIssue = (active.data.current as { issue?: Issue } | undefined)?.issue;
     if (!activeIssue) return;
 
     const overId = String(over.id);
     let status: IssueStatus = activeIssue.status;
+    let beforeId: number | null = null;
     let afterId: number | null = null;
 
     if (overId.startsWith("col-")) {
       status = overId.replace("col-", "") as IssueStatus;
+      if (status === activeIssue.status) return;
     } else if (overId.startsWith("issue-")) {
       const overIssue = columns.flatMap((c) => c.issues).find((i) => `issue-${i.id}` === overId);
       if (!overIssue) return;
       status = overIssue.status;
-      afterId = overIssue.id;
+      const list = columns.find((c) => c.status === status)?.issues ?? [];
+      const oldIndex = list.findIndex((i) => i.id === activeIssue.id);
+      const newIndex = list.findIndex((i) => i.id === overIssue.id);
+      if (oldIndex >= 0 && newIndex >= 0 && activeIssue.status === status) {
+        const next = arrayMove(
+          list.map((i) => i.id),
+          oldIndex,
+          newIndex,
+        );
+        const idx = next.indexOf(activeIssue.id);
+        beforeId = idx > 0 ? next[idx - 1] : null;
+        afterId = idx < next.length - 1 ? next[idx + 1] : null;
+      } else {
+        afterId = overIssue.id;
+      }
+    } else {
+      return;
     }
+
+    const unchanged =
+      status === activeIssue.status && beforeId == null && afterId == null;
+    if (unchanged) return;
 
     try {
       await api.patch(`/projects/${projectId}/issues/${activeIssue.id}/rank`, {
         status,
         sprint_id: resolvedSprintId,
         clear_sprint: resolvedSprintId == null,
+        before_id: beforeId,
         after_id: afterId,
       });
+      toast.success(`Moved to ${statusMeta(status).label}`);
       onRefresh();
       boardQuery.refetch();
     } catch (error) {
@@ -2707,7 +4207,7 @@ function BoardViewFixed({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 shadow-sm">
         <select
           value={resolvedSprintId == null ? "backlog" : String(resolvedSprintId)}
           onChange={(e) => {
@@ -2743,6 +4243,17 @@ function BoardViewFixed({
           <option value="task">Task</option>
           <option value="bug">Bug</option>
         </select>
+        <select
+          value={priorityFilter}
+          onChange={(e) => setPriorityFilter(e.target.value as IssuePriority | "")}
+          className="rounded-md border border-gray-200 px-2 py-1.5 text-sm"
+        >
+          <option value="">All priorities</option>
+          <option value="P0">P0</option>
+          <option value="P1">P1</option>
+          <option value="P2">P2</option>
+          <option value="P3">P3</option>
+        </select>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -2775,42 +4286,63 @@ function BoardViewFixed({
 
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCorners}
+        collisionDetection={boardCollisionDetection}
         onDragStart={(e) => setActiveId(String(e.active.id))}
         onDragEnd={handleDragEnd}
       >
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="overflow-x-auto pb-2">
+        <SortableContext items={sortableBoardIds} strategy={verticalListSortingStrategy}>
+        <div className="grid min-w-[1080px] gap-3 md:grid-cols-3 2xl:grid-cols-6">
           {BOARD_COLUMNS.map((col) => {
             const list = columns.find((c) => c.status === col.status)?.issues ?? [];
             return (
               <div
                 key={col.status}
-                className="flex min-h-[280px] flex-col rounded-xl border border-gray-200 bg-gray-50/80"
+                className="flex min-h-[320px] min-w-[170px] flex-col rounded-xl border border-gray-200 bg-gray-50/80"
               >
-                <div className="flex items-center justify-between px-3 py-2">
+                <div
+                  className={cn(
+                    "flex items-center justify-between border-t-4 bg-white/90 px-3 py-2.5",
+                    BOARD_COLUMN_ACCENT[col.status],
+                  )}
+                >
                   <span className={cn("rounded px-2 py-0.5 text-xs font-semibold", col.className)}>
                     {col.label}
                   </span>
-                  <span className="text-xs text-gray-400">{list.length}</span>
+                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-500">
+                    {list.length}
+                  </span>
                 </div>
-                <SortableContext
-                  items={list.map((i) => `issue-${i.id}`)}
-                  strategy={verticalListSortingStrategy}
+                <BoardColumnDropZone
+                  status={col.status}
+                  className="flex min-h-[240px] flex-1 flex-col gap-2 px-2 py-2"
                 >
-                  <div className="flex flex-1 flex-col gap-2 px-2 pb-2">
-                    {list.map((issue) => (
-                      <BoardCard key={issue.id} issue={issue} onOpen={onOpen} />
-                    ))}
-                  </div>
-                </SortableContext>
+                  {list.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-gray-200 bg-white/60 px-3 py-8 text-center text-xs text-gray-400">
+                      Drop here
+                    </div>
+                  ) : (
+                    list.map((issue) => (
+                      <BoardCard
+                        key={issue.id}
+                        issue={issue}
+                        onOpen={onOpen}
+                        epic={resolveEpic(issue, byId)}
+                        story={resolveStory(issue, byId)}
+                      />
+                    ))
+                  )}
+                </BoardColumnDropZone>
               </div>
             );
           })}
         </div>
+        </SortableContext>
+        </div>
         <DragOverlay>
           {activeIssue ? (
             <div className="rounded-lg border border-primary/30 bg-white p-2.5 text-sm shadow-lg">
-              {activeIssue.key} · {activeIssue.title}
+              {activeIssue.title}
             </div>
           ) : null}
         </DragOverlay>
@@ -2869,10 +4401,11 @@ export function ProjectIssuesPanel({
   const issues = issuesQuery.data ?? [];
   const sprints = sprintsQuery.data ?? [];
   const epics = issues.filter((i) => i.type === "epic");
+  const stories = issues.filter((i) => i.type === "story");
   const views = [
-    { id: "backlog" as const, label: "Backlog", tourId: "issues-view-backlog" },
-    { id: "board" as const, label: "Board", tourId: "issues-view-board" },
-    { id: "timeline" as const, label: "Timeline", tourId: "issues-view-timeline" },
+    { id: "backlog" as const, label: "Backlog", tourId: "issues-view-backlog", icon: LayoutList },
+    { id: "board" as const, label: "Board", tourId: "issues-view-board", icon: Columns3 },
+    { id: "timeline" as const, label: "Timeline", tourId: "issues-view-timeline", icon: CalendarRange },
   ];
 
   function startTour() {
@@ -2889,6 +4422,10 @@ export function ProjectIssuesPanel({
     goBacklog: () => {
       setView("backlog");
       tourApiRef.current?.goBacklog();
+    },
+    goSprints: () => {
+      setView("backlog");
+      tourApiRef.current?.goSprints?.();
     },
     openCreateEpic: () => {
       setView("backlog");
@@ -2926,28 +4463,32 @@ export function ProjectIssuesPanel({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className={cn(view === "timeline" ? "flex min-h-[calc(100vh-15rem)] flex-col gap-4" : "space-y-4")}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
         <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
-          {views.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              data-tour={item.tourId}
-              onClick={() => setView(item.id)}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                view === item.id
-                  ? "bg-white text-primary shadow-sm"
-                  : "text-gray-500 hover:text-gray-800",
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
+          {views.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-tour={item.tourId}
+                onClick={() => setView(item.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                  view === item.id
+                    ? "bg-white text-primary shadow-sm"
+                    : "text-gray-500 hover:text-gray-800",
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
         </div>
         <div className="flex items-center gap-3">
-          <p className="text-xs text-gray-400">
+          <p className="hidden text-xs text-gray-400 sm:block">
             {issues.length} issues ·{" "}
             {sprints.filter((s) => s.status === "active").length
               ? "1 active sprint"
@@ -2958,7 +4499,7 @@ export function ProjectIssuesPanel({
       </div>
 
       {issuesQuery.isLoading || sprintsQuery.isLoading ? (
-        <p className="py-8 text-center text-sm text-gray-400">Loading issues…</p>
+        <IssuesLoadingSkeleton />
       ) : view === "backlog" ? (
         <BacklogView
           projectId={projectId}
@@ -2973,13 +4514,16 @@ export function ProjectIssuesPanel({
       ) : view === "board" ? (
         <BoardViewFixed
           projectId={projectId}
+          issues={issues}
           sprints={sprints}
           members={members}
           onOpen={setSelectedId}
           onRefresh={refresh}
         />
       ) : (
-        <TimelineView projectId={projectId} onOpen={setSelectedId} />
+        <div className="min-h-0 flex-1">
+          <ProjectIssuesGanttTimeline projectId={projectId} onOpen={setSelectedId} />
+        </div>
       )}
 
       {selectedId != null ? (
@@ -2989,7 +4533,9 @@ export function ProjectIssuesPanel({
           members={members}
           sprints={sprints}
           epics={epics}
+          stories={stories}
           onClose={() => setSelectedId(null)}
+          onOpenIssue={setSelectedId}
           onChanged={refresh}
           onDeleted={() => {
             setSelectedId(null);

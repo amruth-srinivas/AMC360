@@ -50,10 +50,11 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Modal } from "react-aria-components";
 
 import { Badge } from "../components/ui/badge";
+import { BrandMark } from "../components/brand-mark";
 import { UserAvatar } from "../components/ui/avatar";
 import { Button } from "../components/ui/button";
 import {
@@ -111,6 +112,13 @@ import {
 } from "../components/ticket-detail-panel";
 import { ProjectTicketsPanel } from "../components/project-tickets-panel";
 import { ProjectIssuesPanel } from "../components/project-issues-panel";
+
+const LoginDitherBackground = lazy(() =>
+  import("../components/login-dither-background").then((m) => ({
+    default: m.LoginDitherBackground,
+  })),
+);
+import { ProjectEditDrawer } from "../components/project-edit-drawer";
 
 type ContactPerson = {
   name: string;
@@ -551,49 +559,27 @@ export function LoginPage() {
     <div className="flex min-h-screen w-full bg-gray-50">
       {/* ~70% — brand panel */}
       <div className="relative hidden min-h-screen overflow-hidden bg-[#090E34] lg:flex lg:w-[70%] lg:flex-col lg:justify-between">
-        <div className="pointer-events-none absolute inset-0">
-          <div className="login-blob login-blob-a absolute -left-24 -top-28 h-[28rem] w-[28rem] rounded-full bg-primary/40 blur-3xl" />
-          <div className="login-blob login-blob-b absolute right-[12%] top-[18%] h-80 w-80 rounded-full bg-[#6366F1]/30 blur-3xl" />
-          <div className="login-blob login-blob-c absolute bottom-[8%] left-[28%] h-[26rem] w-[26rem] rounded-full bg-[#0EA5E9]/25 blur-3xl" />
-          <div className="login-blob login-blob-d absolute -bottom-20 right-[-4%] h-72 w-72 rounded-full bg-[#14B8A6]/20 blur-3xl" />
-          <div
-            className="absolute inset-0 opacity-[0.09]"
-            style={{
-              backgroundImage:
-                "radial-gradient(circle at 1px 1px, rgba(255,255,255,0.55) 1px, transparent 0)",
-              backgroundSize: "32px 32px",
-            }}
-          />
-          <div className="absolute inset-y-0 right-0 w-40 bg-gradient-to-l from-black/25 to-transparent" />
-        </div>
+        <Suspense fallback={<div className="absolute inset-0 bg-[#090E34]" />}>
+          <LoginDitherBackground />
+        </Suspense>
 
         <div className="relative z-10 px-14 pt-12 xl:px-20">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary shadow-sm">
-              <span className="text-sm font-bold text-white">A</span>
-            </div>
-            <div>
-              <p className="text-sm font-semibold tracking-tight text-white">AMC Ops</p>
-              <p className="text-[11px] font-medium tracking-wide text-white/45">
-                Enterprise support console
-              </p>
-            </div>
-          </div>
+          <BrandMark variant="light" />
         </div>
 
         <div className="relative z-10 px-14 pb-16 xl:px-20">
           <div className="mb-5 h-px w-12 bg-primary" />
-          <p className="mb-4 text-[11px] font-semibold uppercase tracking-[0.22em] text-primary-300">
+          <p className="mb-4 font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-primary-300">
             Operations platform
           </p>
-          <h1 className="max-w-2xl text-[2.75rem] font-bold leading-[1.15] tracking-tight text-white xl:text-5xl">
+          <h1 className="max-w-2xl font-sans text-[2.75rem] font-bold leading-[1.15] tracking-tight text-white xl:text-5xl">
             Support delivery,
             <br />
             under control.
           </h1>
-          <p className="mt-5 max-w-lg text-[15px] leading-relaxed text-white/60">
+          <p className="mt-5 max-w-lg font-sans text-[15px] leading-relaxed text-white/60">
             Manage projects, tickets, reports, and approvals from a single workspace built for
-            AMC operations teams.
+            modern operations teams.
           </p>
 
           <div className="mt-10 grid max-w-xl grid-cols-3 gap-6 border-t border-white/10 pt-8">
@@ -617,16 +603,13 @@ export function LoginPage() {
       <div className="flex min-h-screen w-full flex-col border-l border-gray-200 bg-white lg:w-[30%] lg:min-w-[24rem] lg:max-w-none">
         <div className="flex flex-1 flex-col justify-center px-7 py-10 sm:px-9">
           <div className="mb-8 lg:hidden">
-            <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-md bg-primary">
-              <span className="text-sm font-bold text-white">A</span>
-            </div>
-            <p className="text-sm font-semibold text-gray-900">AMC Ops</p>
+            <BrandMark variant="dark" />
           </div>
 
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
             Sign in
           </p>
-          <h2 className="mt-2 text-xl font-semibold tracking-tight text-gray-900">
+          <h2 className="mt-2 font-sans text-xl font-semibold tracking-tight text-gray-900">
             Welcome back
           </h2>
           <p className="mt-1.5 text-sm leading-relaxed text-gray-500">
@@ -696,8 +679,8 @@ export function LoginPage() {
         </div>
 
         <div className="border-t border-gray-100 px-7 py-4 sm:px-9">
-          <p className="text-[11px] text-gray-400">
-            Authorized personnel only · AMC Ops
+          <p className="font-mono text-[11px] text-gray-400">
+            Authorized personnel only · Chronos
           </p>
         </div>
       </div>
@@ -1325,6 +1308,7 @@ export function ProjectDetailPage() {
   >("details");
   const [managedConfirmOpen, setManagedConfirmOpen] = useState(false);
   const [managedPassword, setManagedPassword] = useState("");
+  const [editOpen, setEditOpen] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<{
     title: string;
     filename: string;
@@ -1370,6 +1354,11 @@ export function ProjectDetailPage() {
   });
 
   const canEnableProjectManagement = user?.role === "admin" && !project?.is_managed_project;
+  const canEditProject =
+    user?.role === "admin" ||
+    (user?.role === "team_lead" && project?.team_lead_id === user.id);
+  const hasProjectManagement =
+    Boolean(project?.is_managed_project) || project?.status === "active";
 
   const managedMutation = useMutation({
     mutationFn: (password: string) =>
@@ -1402,9 +1391,7 @@ export function ProjectDetailPage() {
     },
     { id: "calendar" as const, label: "Calendar", count: projectEvents.length },
     { id: "approvals" as const, label: "Approvals", count: projectApprovals.length },
-    ...(project?.is_managed_project
-      ? [{ id: "issues" as const, label: "Issues" }]
-      : []),
+    ...(hasProjectManagement ? [{ id: "issues" as const, label: "Issues" }] : []),
   ];
 
   async function openDocumentPreview(document: ProjectDocument) {
@@ -1487,6 +1474,11 @@ export function ProjectDetailPage() {
                     {project.status}
                   </Badge>
                 ) : null}
+                {hasProjectManagement ? (
+                  <Badge variant="success" format>
+                    Project management
+                  </Badge>
+                ) : null}
               </div>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-gray-900 sm:text-[28px]">
                 {project?.name ?? "Project"}
@@ -1543,9 +1535,21 @@ export function ProjectDetailPage() {
         {activeTab === "details" ? (
           <div className="space-y-8">
             <section>
-              <div className="mb-4 flex items-center gap-2">
-                <span className="h-4 w-1 rounded-full bg-primary" />
-                <h2 className="text-sm font-semibold text-gray-900">Overview</h2>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="h-4 w-1 rounded-full bg-primary" />
+                  <h2 className="text-sm font-semibold text-gray-900">Overview</h2>
+                </div>
+                {canEditProject && project ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-primary/30 hover:text-primary"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                ) : null}
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {[
@@ -1567,21 +1571,22 @@ export function ProjectDetailPage() {
                   </div>
                 ))}
               </div>
-              {project?.is_managed_project || user?.role === "admin" ? (
+              {(hasProjectManagement || user?.role === "admin") && project ? (
                 <div className="mt-3 flex flex-col gap-3 rounded-xl border border-gray-100 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900">Enable project management</p>
+                    <p className="text-sm font-medium text-gray-900">Project management</p>
                     <p className="mt-0.5 text-xs text-gray-500">
-                      Turns on Epics, Stories, Sprints and the Issues tab for delivery work.
-                      {project?.is_managed_project
-                        ? " This is permanently enabled for this project."
-                        : " Admin only · requires password · cannot be undone."}
+                      {project.is_managed_project
+                        ? "Epics, Stories, Sprints, and the Issues tab are enabled for delivery work."
+                        : project.status === "active"
+                          ? "Active projects include project management. Save the project or run the latest migration to activate Issues."
+                          : "Set status to Active to unlock Epics, Stories, Sprints, and the Issues tab."}
                     </p>
                   </div>
-                  {project?.is_managed_project ? (
+                  {project.is_managed_project || project.status === "active" ? (
                     <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
                       <ShieldCheck className="h-4 w-4" />
-                      Enabled
+                      {project.is_managed_project ? "Enabled" : "Included with Active"}
                     </span>
                   ) : canEnableProjectManagement ? (
                     <Button
@@ -1594,7 +1599,7 @@ export function ProjectDetailPage() {
                         setManagedConfirmOpen(true);
                       }}
                     >
-                      Enable
+                      Enable early
                     </Button>
                   ) : null}
                 </div>
@@ -1724,7 +1729,7 @@ export function ProjectDetailPage() {
 
         {activeTab === "tickets" ? <ProjectTicketsPanel projectId={projectId} /> : null}
 
-        {activeTab === "issues" && project?.is_managed_project ? (
+        {activeTab === "issues" && hasProjectManagement && project ? (
           <ProjectIssuesPanel
             projectId={projectId}
             members={[
@@ -1936,6 +1941,10 @@ export function ProjectDetailPage() {
           </div>
         </Modal>
       </Backdrop>
+
+      {project && editOpen ? (
+        <ProjectEditDrawer project={project} open={editOpen} onClose={() => setEditOpen(false)} />
+      ) : null}
     </div>
   );
 }

@@ -21,6 +21,7 @@ from app.services.crud import get_required
 from app.services.issues import (
     add_issue_comment,
     board_for_sprint,
+    compute_progress_metrics,
     create_issue,
     get_issue_for_project,
     list_issues,
@@ -81,9 +82,12 @@ async def get_issues(
         epic_id=epic_id,
         search=search,
     )
+    progress_map = compute_progress_metrics(rows)
     name_ids = {uid for row in rows for uid in (row.assignee_id, row.reporter_id) if uid}
     names = await user_names(db, name_ids)
-    return [await to_issue_read(db, row, names=names) for row in rows]
+    return [
+        await to_issue_read(db, row, names=names, progress_map=progress_map) for row in rows
+    ]
 
 
 @router.post("", response_model=IssueRead)

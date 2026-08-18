@@ -1,0 +1,110 @@
+import { z } from "zod";
+
+export const contactPersonSchema = z.object({
+  name: z.string().optional(),
+  designation: z.string().optional(),
+  email: z.string().optional(),
+  phone: z.string().optional(),
+});
+
+export const projectSchema = z
+  .object({
+    project_no: z.string().min(1, "Project No is required"),
+    name: z.string().min(2, "Name is required"),
+    client_name: z.string().min(2, "Client company is required"),
+    customer_name: z.string().min(1, "Customer name is required"),
+    details: z.string().optional().or(z.literal("")),
+    company_address: z.string().min(1, "Company address is required"),
+    status: z.enum(["active", "on_hold", "completed", "cancelled"]),
+    team_lead_id: z.number().optional(),
+    member_ids: z.array(z.number()),
+    contact_persons: z.array(contactPersonSchema),
+  })
+  .superRefine((data, ctx) => {
+    const filledContacts = data.contact_persons.filter((person) => person.name?.trim());
+    if (filledContacts.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Add at least one contact person",
+        path: ["contact_persons"],
+      });
+    }
+  });
+
+export type ProjectFormValues = z.infer<typeof projectSchema>;
+
+export type ProjectFormRecord = {
+  id: number;
+  project_no: string;
+  name: string;
+  client_name: string;
+  customer_name: string | null;
+  details: string | null;
+  company_address: string | null;
+  status: ProjectFormValues["status"];
+  team_lead_id: number | null;
+  member_ids: number[];
+  contact_persons: Array<{
+    name: string;
+    designation?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  }>;
+};
+
+export function projectToFormValues(project: ProjectFormRecord): ProjectFormValues {
+  const leadId = project.team_lead_id ?? undefined;
+  return {
+    project_no: project.project_no,
+    name: project.name,
+    client_name: project.client_name,
+    customer_name: project.customer_name ?? "",
+    details: project.details ?? "",
+    company_address: project.company_address ?? "",
+    status: project.status,
+    team_lead_id: leadId,
+    member_ids: (project.member_ids ?? []).filter((id) => id !== leadId),
+    contact_persons:
+      project.contact_persons?.length > 0
+        ? project.contact_persons.map((person) => ({
+            name: person.name,
+            designation: person.designation ?? "",
+            email: person.email ?? "",
+            phone: person.phone ?? "",
+          }))
+        : [{ name: "", designation: "", email: "", phone: "" }],
+  };
+}
+
+export function buildProjectFormData(values: ProjectFormValues) {
+  const data = new FormData();
+  const contactPersons = values.contact_persons
+    .filter((person) => person.name?.trim())
+    .map((person) => ({
+      name: person.name!.trim(),
+      designation: person.designation || null,
+      email: person.email || null,
+      phone: person.phone || null,
+    }));
+
+  data.append("project_no", values.project_no);
+  data.append("name", values.name);
+  data.append("client_name", values.client_name);
+  data.append("customer_name", values.customer_name);
+  data.append("details", values.details ?? "");
+  data.append("company_address", values.company_address);
+  data.append("status", values.status);
+
+  const memberIds = Array.from(
+    new Set([...(values.member_ids ?? []), ...(values.team_lead_id ? [values.team_lead_id] : [])]),
+  );
+
+  if (values.team_lead_id) {
+    data.append("team_lead_id", String(values.team_lead_id));
+  } else {
+    data.append("team_lead_id", "");
+  }
+  data.append("member_ids", JSON.stringify(memberIds));
+  data.append("contact_persons", JSON.stringify(contactPersons));
+  return data;
+}

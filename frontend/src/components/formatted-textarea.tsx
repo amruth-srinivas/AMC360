@@ -128,8 +128,9 @@ export function FormattedTextarea({
 
     let linkUrl: string | undefined;
     if (action === "link") {
-      linkUrl = window.prompt("Enter link URL:", "https://");
-      if (!linkUrl) return;
+      const prompted = window.prompt("Enter link URL:", "https://");
+      if (!prompted) return;
+      linkUrl = prompted;
     }
 
     const start = selectionRef.current.start;
@@ -209,7 +210,9 @@ export function FormattedTextarea({
               disabled={disabled}
               title={item.label}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => runFormat(item.action)}
+              onClick={() => {
+                if (item.action !== "emoji") runFormat(item.action);
+              }}
               className="inline-flex size-7 items-center justify-center rounded-md text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50"
             >
               <Icon className="size-3.5" />

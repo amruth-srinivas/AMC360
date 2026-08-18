@@ -19,6 +19,7 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { EditProfileDialog } from "./components/edit-profile-dialog";
+import { BrandWordmark } from "./components/brand-mark";
 import {
   UserAvatar,
   presenceMeta,
@@ -415,11 +416,8 @@ function AppLayout() {
     <div className="min-h-screen bg-gray-50 font-sans text-gray-800">
       <header className="sticky top-0 z-30 overflow-visible border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-sm">
         <div className="flex h-14 w-full items-center gap-4 px-6 lg:px-8">
-          <Link to="/dashboard" className="flex shrink-0 items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary">
-              <span className="text-sm font-bold text-white">A</span>
-            </div>
-            <span className="hidden text-sm font-semibold text-gray-900 sm:inline">AMC Ops</span>
+          <Link to="/dashboard" className="flex shrink-0 items-center">
+            <BrandWordmark size="md" />
           </Link>
 
           <div className="flex min-w-0 flex-1 items-center gap-1">

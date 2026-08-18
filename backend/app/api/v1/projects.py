@@ -208,7 +208,7 @@ async def add_project(
         company_address=company_address,
         status=status,
         team_lead_id=lead_id,
-        is_managed_project=False,
+        is_managed_project=(status == ProjectStatus.ACTIVE),
         member_ids=members,
     )
     row = await create_project(db, payload)
@@ -252,10 +252,13 @@ async def edit_project(
     contact_persons: str | None = Form(None),
     member_ids: str | None = Form(None),
     amc_terms: UploadFile | None = File(None),
-    _: User = Depends(require_roles(RoleEnum.ADMIN)),
+    current_user: User = Depends(require_roles(RoleEnum.ADMIN, RoleEnum.TEAM_LEAD)),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectRead:
     row = await get_required(db, Project, project_id)
+
+    if current_user.role == RoleEnum.TEAM_LEAD and row.team_lead_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only edit projects you lead")
 
     updates: dict[str, Any] = {}
     if project_no is not None:
@@ -273,7 +276,10 @@ async def edit_project(
     if status is not None:
         updates["status"] = status
     if team_lead_id is not None:
-        updates["team_lead_id"] = _optional_int(team_lead_id)
+        if current_user.role == RoleEnum.TEAM_LEAD:
+            updates["team_lead_id"] = current_user.id
+        else:
+            updates["team_lead_id"] = _optional_int(team_lead_id)
     if contact_persons is not None:
         updates["contact_persons"] = [
             person.model_dump() for person in _parse_contact_persons(contact_persons)

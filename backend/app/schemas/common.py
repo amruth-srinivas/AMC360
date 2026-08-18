@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 from app.models.entities import (
     ApprovalStatus,
     BackupStatus,
+    BugSeverity,
     CalendarEventStatus,
     DrillOutcome,
     IssuePriority,
@@ -632,6 +633,10 @@ class SprintRead(ORMModel):
     created_at: datetime
     updated_at: datetime
     issue_count: int = 0
+    executable_total: int = 0
+    executable_done: int = 0
+    progress_percent: int = 0
+    status_counts: dict[str, int] = {}
 
 
 class SprintCompleteRequest(BaseModel):
@@ -651,7 +656,15 @@ class IssueCreate(BaseModel):
     status: IssueStatus = IssueStatus.TODO
     priority: IssuePriority = IssuePriority.P2
     assignee_id: int | None = None
+    assignee_ids: list[int] = []
     story_points: int | None = Field(default=None, ge=0, le=100)
+    estimate_days: float | None = Field(default=None, ge=0, le=365)
+    severity: BugSeverity | None = None
+    environment: str | None = None
+    steps_to_reproduce: str | None = None
+    expected_result: str | None = None
+    actual_result: str | None = None
+    depends_on_ids: list[int] = []
     labels: list[str] = []
     epic_color: str | None = None
     start_date: date | None = None
@@ -667,7 +680,15 @@ class IssueUpdate(BaseModel):
     status: IssueStatus | None = None
     priority: IssuePriority | None = None
     assignee_id: int | None = None
+    assignee_ids: list[int] | None = None
     story_points: int | None = Field(default=None, ge=0, le=100)
+    estimate_days: float | None = Field(default=None, ge=0, le=365)
+    severity: BugSeverity | None = None
+    environment: str | None = None
+    steps_to_reproduce: str | None = None
+    expected_result: str | None = None
+    actual_result: str | None = None
+    depends_on_ids: list[int] | None = None
     labels: list[str] | None = None
     epic_color: str | None = None
     start_date: date | None = None
@@ -712,9 +733,18 @@ class IssueRead(ORMModel):
     priority: IssuePriority
     assignee_id: int | None = None
     assignee_name: str | None = None
+    assignee_ids: list[int] = []
+    assignee_names: list[str] = []
     reporter_id: int
     reporter_name: str | None = None
     story_points: int | None = None
+    estimate_days: float | None = None
+    severity: BugSeverity | None = None
+    environment: str | None = None
+    steps_to_reproduce: str | None = None
+    expected_result: str | None = None
+    actual_result: str | None = None
+    depends_on_ids: list[int] = []
     labels: list[str] = []
     epic_color: str | None = None
     start_date: date | None = None
@@ -726,6 +756,7 @@ class IssueRead(ORMModel):
     comments: list[IssueCommentRead] = []
     child_count: int = 0
     child_done_count: int = 0
+    progress_percent: int = 0
 
 
 class BoardColumnRead(BaseModel):
@@ -748,6 +779,8 @@ class TimelineIssueRead(BaseModel):
     due_date: date | None = None
     epic_color: str | None = None
     status: IssueStatus
+    estimate_days: float | None = None
+    severity: BugSeverity | None = None
     children: list["TimelineIssueRead"] = []
 
 

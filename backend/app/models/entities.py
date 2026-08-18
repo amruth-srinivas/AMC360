@@ -178,8 +178,10 @@ class IssueType(StrEnum):
 
 
 class IssueStatus(StrEnum):
+    BACKLOG = "backlog"
     TODO = "todo"
     IN_PROGRESS = "in_progress"
+    BLOCKED = "blocked"
     IN_REVIEW = "in_review"
     DONE = "done"
 
@@ -189,6 +191,13 @@ class IssuePriority(StrEnum):
     P1 = "P1"
     P2 = "P2"
     P3 = "P3"
+
+
+class BugSeverity(StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
 
 
 class User(Base):
@@ -632,6 +641,12 @@ class Issue(Base):
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     reporter_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     story_points: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    estimate_days: Mapped[float | None] = mapped_column(Float, nullable=True)
+    severity: Mapped[BugSeverity | None] = mapped_column(enum_column(BugSeverity), nullable=True)
+    environment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    steps_to_reproduce: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expected_result: Mapped[str | None] = mapped_column(Text, nullable=True)
+    actual_result: Mapped[str | None] = mapped_column(Text, nullable=True)
     labels: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, nullable=False)
     epic_color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -644,6 +659,34 @@ class Issue(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class IssueAssignee(Base):
+    __tablename__ = "issue_assignees"
+    __table_args__ = (UniqueConstraint("issue_id", "user_id", name="uq_issue_assignees_issue_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class IssueDependency(Base):
+    __tablename__ = "issue_dependencies"
+    __table_args__ = (
+        UniqueConstraint("issue_id", "depends_on_issue_id", name="uq_issue_dependencies_pair"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=False, index=True)
+    depends_on_issue_id: Mapped[int] = mapped_column(
+        ForeignKey("issues.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
 
 class IssueComment(Base):

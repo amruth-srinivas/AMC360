@@ -1,0 +1,328 @@
+.project-issues-gantt-chart {
+  width: 100%;
+  height: calc(100vh - 15rem);
+  min-height: 460px;
+}
+
+.project-issues-gantt .wx-willow-theme {
+  --wx-font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  --wx-font-size: 13px;
+  --wx-font-size-sm: 12px;
+  --wx-font-weight: 500;
+  --wx-font-weight-md: 600;
+  --wx-color-primary: #3758f9;
+  --wx-color-link: #3758f9;
+  --wx-background: #ffffff;
+  --wx-background-alt: #f9fafb;
+  --wx-color-font: #111827;
+  --wx-color-font-secondary: #6b7280;
+  --wx-border: 1px solid #e5e7eb;
+  --wx-gantt-border: 1px solid #e5e7eb;
+  --wx-gantt-border-color: #e5e7eb;
+  --wx-gantt-icon-color: #9ca3af;
+  --wx-gantt-bar-border-radius: 6px;
+  --wx-gantt-bar-font: 600 11px Inter, ui-sans-serif, system-ui, sans-serif;
+  --wx-gantt-task-color: #0ea5e9;
+  --wx-gantt-task-font-color: #ffffff;
+  --wx-gantt-task-fill-color: #0284c7;
+  --wx-gantt-task-border: 1px solid transparent;
+  --wx-gantt-summary-color: #6366f1;
+  --wx-gantt-summary-font-color: #ffffff;
+  --wx-gantt-summary-fill-color: #4f46e5;
+  --wx-gantt-summary-border: 1px solid transparent;
+  --wx-gantt-select-color: #eef2ff;
+  --wx-gantt-link-color: #cbd5e1;
+  --wx-gantt-link-marker-background: #eef2ff;
+  --wx-gantt-link-marker-color: #94a3b8;
+  --wx-gantt-holiday-background: #fafafa;
+  --wx-gantt-holiday-color: #94a3b8;
+  --wx-gantt-marker-color: #3758f9;
+  --wx-gantt-marker-font-color: #ffffff;
+  --wx-grid-header-font-color: #6b7280;
+  --wx-grid-header-text-transform: none;
+  --wx-grid-body-font-color: #374151;
+  --wx-grid-body-row-border: 1px solid #f3f4f6;
+  --wx-timescale-font-color: #4b5563;
+  --wx-timescale-border: 1px solid #e5e7eb;
+  --wx-timescale-shadow: none;
+  --wx-grid-header-shadow: none;
+  height: 100%;
+}
+
+.project-issues-gantt .wx-gantt {
+  height: 100%;
+}
+
+.project-issues-gantt .wx-table .wx-grid .wx-header .wx-cell {
+  background: #f9fafb;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+
+.project-issues-gantt .wx-table .wx-grid .wx-body .wx-row:nth-child(even) {
+  background: #fcfcfd;
+}
+
+.project-issues-gantt .wx-table .wx-grid .wx-body .wx-row:hover {
+  background: #f8fafc;
+}
+
+.project-issues-gantt .wx-scale {
+  background: #f9fafb;
+}
+
+.project-issues-gantt .wx-scale .wx-cell {
+  font-size: 11px;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.project-issues-gantt .wx-chart .wx-area {
+  background:
+    linear-gradient(to right, rgba(55, 88, 249, 0.03), transparent 240px),
+    #ffffff;
+}
+
+/* Bar labels rendered beside bars */
+.project-issues-gantt .gantt-task-bar-label {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.project-issues-gantt .gantt-task-bar-label__text {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.project-issues-gantt .wx-bar .wx-content {
+  overflow: hidden;
+  color: transparent;
+}
+
+.project-issues-gantt .wx-summary .wx-content,
+.project-issues-gantt .wx-bar:not(.wx-milestone) .wx-content {
+  font-size: 0;
+}
+
+/* Epic summary bars */
+.project-issues-gantt .wx-bar.wx-summary {
+  --wx-gantt-summary-color: #4f46e5;
+  --wx-gantt-summary-fill-color: #4338ca;
+  min-height: 14px;
+}
+
+.project-issues-gantt .gantt-task-bar-label--epic .gantt-task-bar-label__text {
+  color: #4338ca;
+}
+
+/* Story bars */
+.project-issues-gantt .wx-bar.wx-story {
+  --wx-gantt-task-color: #7c3aed;
+  --wx-gantt-task-fill-color: #6d28d9;
+}
+
+.project-issues-gantt .gantt-task-bar-label--story .gantt-task-bar-label__text {
+  color: #6d28d9;
+}
+
+/* Executable tasks */
+.project-issues-gantt .wx-bar.wx-task {
+  --wx-gantt-task-color: #0ea5e9;
+  --wx-gantt-task-fill-color: #0284c7;
+}
+
+.project-issues-gantt .gantt-task-bar-label--task .gantt-task-bar-label__text {
+  color: #0369a1;
+}
+
+/* Bugs */
+.project-issues-gantt .wx-bar.wx-bug {
+  --wx-gantt-task-color: #ef4444;
+  --wx-gantt-task-font-color: #ffffff;
+  --wx-gantt-task-fill-color: #dc2626;
+}
+
+.project-issues-gantt .gantt-task-bar-label--bug .gantt-task-bar-label__text {
+  color: #dc2626;
+}
+
+.project-issues-gantt .wx-bug .wx-progress-percent {
+  background-color: var(--wx-gantt-task-fill-color);
+}
+
+/* Today + sprint markers */
+.project-issues-gantt .wx-marker.today-marker {
+  --wx-gantt-marker-color: #3758f9;
+  width: 2px;
+  opacity: 0.9;
+}
+
+.project-issues-gantt .wx-marker.today-marker .wx-content {
+  background: #3758f9;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.project-issues-gantt .wx-marker.sprint-marker {
+  --wx-gantt-marker-color: #14b8a6;
+  width: 2px;
+}
+
+.project-issues-gantt .wx-marker.sprint-marker .wx-content {
+  background: #0d9488;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.project-issues-gantt .today-column {
+  background: rgba(55, 88, 249, 0.06) !important;
+}
+
+/* Toolbar legend dots */
+.gantt-legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+}
+
+.gantt-legend-dot.legend-epic {
+  background: #4f46e5;
+}
+
+.gantt-legend-dot.legend-story {
+  background: #7c3aed;
+}
+
+.gantt-legend-dot.legend-task {
+  background: #0ea5e9;
+}
+
+.gantt-legend-dot.legend-bug {
+  background: #ef4444;
+}
+
+/* Hide add-task column actions in readonly mode */
+.project-issues-gantt .wx-action-icon {
+  display: none;
+}
+
+.project-issues-gantt .wx-bar:hover {
+  filter: brightness(1.03);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+.project-issues-gantt .wx-selected.wx-bar {
+  outline: 2px solid rgba(55, 88, 249, 0.35);
+  outline-offset: 1px;
+}
+
+/* Work item column */
+.project-issues-gantt .gantt-work-item {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-issues-gantt .gantt-work-item__dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: #94a3b8;
+}
+
+.project-issues-gantt .gantt-work-item__dot--epic {
+  background: #4f46e5;
+}
+
+.project-issues-gantt .gantt-work-item__dot--story {
+  background: #7c3aed;
+}
+
+.project-issues-gantt .gantt-work-item__dot--task {
+  background: #0ea5e9;
+}
+
+.project-issues-gantt .gantt-work-item__dot--bug {
+  background: #ef4444;
+}
+
+.project-issues-gantt .gantt-work-item__icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #10b981;
+}
+
+.project-issues-gantt .gantt-work-item__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: #374151;
+}
+
+.project-issues-gantt .gantt-work-item--done .gantt-work-item__title {
+  color: #6b7280;
+  text-decoration: line-through;
+  text-decoration-color: #cbd5e1;
+}
+
+.project-issues-gantt .gantt-work-item__badge {
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: #ecfdf5;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #047857;
+}
+
+/* Completed bars */
+.project-issues-gantt .wx-bar.gantt-bar-done {
+  --wx-gantt-task-color: #10b981;
+  --wx-gantt-task-fill-color: #059669;
+  --wx-gantt-summary-color: #10b981;
+  --wx-gantt-summary-fill-color: #059669;
+  opacity: 0.92;
+}
+
+.project-issues-gantt .gantt-task-bar-label--done .gantt-task-bar-label__text {
+  color: #6b7280;
+  text-decoration: line-through;
+}
+
+.project-issues-gantt .gantt-task-bar-label__done {
+  margin-left: 6px;
+  border-radius: 9999px;
+  background: #ecfdf5;
+  padding: 1px 6px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #047857;
+}

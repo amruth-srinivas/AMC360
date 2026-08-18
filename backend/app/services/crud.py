@@ -20,6 +20,7 @@ from app.models.entities import (
     ProjectDocument,
     ProjectDocumentCategory,
     ProjectMember,
+    ProjectStatus,
     RCADocument,
     RCAStatus,
     ReportSubmission,
@@ -99,6 +100,8 @@ async def delete_user(db: AsyncSession, user: User) -> None:
 async def create_project(db: AsyncSession, payload: ProjectCreate) -> Project:
     data = payload.model_dump(exclude={"member_ids"})
     data["contact_persons"] = [person.model_dump() for person in payload.contact_persons]
+    if payload.status == ProjectStatus.ACTIVE:
+        data["is_managed_project"] = True
     project = Project(**data)
     db.add(project)
     await db.flush()
@@ -118,6 +121,8 @@ async def update_project(db: AsyncSession, project: Project, payload: ProjectUpd
         ]
     for key, value in updates.items():
         setattr(project, key, value)
+    if project.status == ProjectStatus.ACTIVE:
+        project.is_managed_project = True
     if payload.member_ids is not None:
         await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project.id))
         for member_id in payload.member_ids:

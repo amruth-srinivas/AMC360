@@ -31,6 +31,7 @@ export type IssuePriorityDemo = "P0" | "P1" | "P2" | "P3";
 
 export type IssuesTourApi = {
   goBacklog: () => void;
+  goSprints?: () => void;
   openCreateEpic: () => void | Promise<void>;
   openCreateStory: () => void | Promise<void>;
   closeCreate: () => void;
@@ -475,8 +476,8 @@ function buildSteps(apiRef: MutableRefObject<IssuesTourApi | null>): Step[] {
     fieldStep({
       id: "field-assignee",
       target: '[data-tour="issues-create-assignee"]',
-      title: "Assignee",
-      content: "Who owns this work? Leave Unassigned or pick a teammate (example).",
+      title: "Owner",
+      content: "Optionally assign an owner for epics and stories. Tasks and bugs require an assignee.",
     }),
     fieldStep({
       id: "field-priority",
@@ -524,6 +525,7 @@ function buildSteps(apiRef: MutableRefObject<IssuesTourApi | null>): Step[] {
       disableFocusTrap: true,
       before: async () => {
         await ensureBacklog();
+        api()?.goSprints?.();
         api()?.closeCreate();
         await sleep(120);
         const el = await waitForSelector('[data-tour="issues-sprint-section"]', 2500);
@@ -542,6 +544,7 @@ function buildSteps(apiRef: MutableRefObject<IssuesTourApi | null>): Step[] {
       disableFocusTrap: true,
       before: async () => {
         await ensureBacklog();
+        api()?.goSprints?.();
         api()?.closeCreate();
         await sleep(80);
       },

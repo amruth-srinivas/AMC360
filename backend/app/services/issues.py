@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
+    BugSeverity,
     Issue,
+    IssueAssignee,
     IssueComment,
+    IssueDependency,
     IssuePriority,
     IssueStatus,
     IssueType,
@@ -47,6 +50,17 @@ DEFAULT_EPIC_COLORS = [
     "#0EA5E9",
     "#EF4444",
 ]
+
+BOARD_STATUS_ORDER: list[IssueStatus] = [
+    IssueStatus.BACKLOG,
+    IssueStatus.TODO,
+    IssueStatus.IN_PROGRESS,
+    IssueStatus.BLOCKED,
+    IssueStatus.IN_REVIEW,
+    IssueStatus.DONE,
+]
+
+EXECUTABLE_TYPES = {IssueType.TASK, IssueType.BUG}
 
 
 def _active_filter():
@@ -90,6 +104,205 @@ async def user_names(db: AsyncSession, user_ids: set[int]) -> dict[int, str]:
     return {user.id: user.name for user in result.scalars().all()}
 
 
+async def issue_assignee_map(db: AsyncSession, issue_ids: list[int]) -> dict[int, list[int]]:
+    if not issue_ids:
+        return {}
+    result = await db.execute(
+        select(IssueAssignee.issue_id, IssueAssignee.user_id)
+        .where(IssueAssignee.issue_id.in_(issue_ids))
+        .order_by(IssueAssignee.id.asc())
+    )
+    mapping: dict[int, list[int]] = {}
+    for issue_id, user_id in result.all():
+        mapping.setdefault(issue_id, []).append(user_id)
+    return mapping
+
+
+def _resolve_assignee_ids(
+    *,
+    assignee_ids: list[int] | None = None,
+    assignee_id: int | None = None,
+) -> list[int]:
+    if assignee_ids:
+        seen: set[int] = set()
+        ordered: list[int] = []
+        for uid in assignee_ids:
+            if uid not in seen:
+                seen.add(uid)
+                ordered.append(uid)
+        return ordered
+    if assignee_id is not None:
+        return [assignee_id]
+    return []
+
+
+async def set_issue_assignees(
+    db: AsyncSession, issue: Issue, user_ids: list[int]
+) -> None:
+    await db.execute(delete(IssueAssignee).where(IssueAssignee.issue_id == issue.id))
+    for uid in user_ids:
+        db.add(IssueAssignee(issue_id=issue.id, user_id=uid))
+    issue.assignee_id = user_ids[0] if user_ids else None
+
+
+async def issue_dependency_map(db: AsyncSession, issue_ids: list[int]) -> dict[int, list[int]]:
+    if not issue_ids:
+        return {}
+    result = await db.execute(
+        select(IssueDependency.issue_id, IssueDependency.depends_on_issue_id)
+        .where(IssueDependency.issue_id.in_(issue_ids))
+        .order_by(IssueDependency.id.asc())
+    )
+    mapping: dict[int, list[int]] = {}
+    for issue_id, depends_on_id in result.all():
+        mapping.setdefault(issue_id, []).append(depends_on_id)
+    return mapping
+
+
+async def set_issue_dependencies(
+    db: AsyncSession, issue: Issue, depends_on_ids: list[int], project_id: int
+) -> None:
+    if issue.type != IssueType.TASK:
+        raise HTTPException(status_code=400, detail="Only tasks can have dependencies")
+    unique_ids = list(dict.fromkeys(depends_on_ids))
+    if issue.id in unique_ids:
+        raise HTTPException(status_code=400, detail="A task cannot depend on itself")
+    for dep_id in unique_ids:
+        dep = await get_issue_for_project(db, project_id, dep_id)
+        if dep.type != IssueType.TASK:
+            raise HTTPException(status_code=400, detail="Dependencies must be other tasks")
+    await db.execute(delete(IssueDependency).where(IssueDependency.issue_id == issue.id))
+    for dep_id in unique_ids:
+        db.add(IssueDependency(issue_id=issue.id, depends_on_issue_id=dep_id))
+
+
+def _validate_dates(start_date: date | None, due_date: date | None) -> None:
+    if start_date and due_date and due_date < start_date:
+        raise HTTPException(status_code=400, detail="Due date cannot be before start date")
+
+
+def _validate_sprint_dates(start_date: date | None, end_date: date | None) -> None:
+    if start_date and end_date and end_date < start_date:
+        raise HTTPException(status_code=400, detail="Sprint end date cannot be before start date")
+
+
+async def _validate_parent_and_sprint(
+    db: AsyncSession,
+    project_id: int,
+    issue_type: IssueType,
+    parent_id: int | None,
+    sprint_id: int | None,
+) -> Issue | None:
+    parent: Issue | None = None
+    if issue_type == IssueType.EPIC:
+        if parent_id is not None:
+            raise HTTPException(status_code=400, detail="Epics cannot have a parent")
+        if sprint_id is not None:
+            raise HTTPException(status_code=400, detail="Epics cannot belong to a sprint")
+        return None
+
+    if issue_type == IssueType.STORY:
+        if parent_id is None:
+            raise HTTPException(status_code=400, detail="Stories must belong to an epic")
+        parent = await get_issue_for_project(db, project_id, parent_id)
+        if parent.type != IssueType.EPIC:
+            raise HTTPException(status_code=400, detail="Story parent must be an epic")
+        if sprint_id is not None:
+            raise HTTPException(status_code=400, detail="Stories cannot belong to a sprint")
+        return parent
+
+    if issue_type == IssueType.TASK:
+        if parent_id is None:
+            raise HTTPException(status_code=400, detail="Tasks must belong to a story")
+        parent = await get_issue_for_project(db, project_id, parent_id)
+        if parent.type != IssueType.STORY:
+            raise HTTPException(status_code=400, detail="Task parent must be a story")
+        return parent
+
+    if issue_type == IssueType.BUG:
+        if parent_id is None:
+            raise HTTPException(status_code=400, detail="Bugs must belong to a story or epic")
+        parent = await get_issue_for_project(db, project_id, parent_id)
+        if parent.type not in (IssueType.STORY, IssueType.EPIC):
+            raise HTTPException(status_code=400, detail="Bug parent must be a story or epic")
+        return parent
+
+    return parent
+
+
+def _validate_assignee(issue_type: IssueType, assignee_id: int | None) -> None:
+    if issue_type in EXECUTABLE_TYPES and assignee_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{issue_type.value.title()}s require an assignee",
+        )
+
+
+def _resolve_owner_assignee(
+    issue_type: IssueType,
+    *,
+    assignee_ids: list[int] | None = None,
+    assignee_id: int | None = None,
+) -> int | None:
+    if issue_type in EXECUTABLE_TYPES:
+        uid = assignee_id
+        if uid is None and assignee_ids:
+            uid = assignee_ids[0]
+        return uid
+    if assignee_id is not None:
+        return assignee_id
+    if assignee_ids:
+        return assignee_ids[0]
+    return None
+
+
+def compute_progress_metrics(all_issues: list[Issue]) -> dict[int, tuple[int, int, int]]:
+    by_parent: dict[int | None, list[Issue]] = {}
+    for row in all_issues:
+        by_parent.setdefault(row.parent_id, []).append(row)
+
+    metrics: dict[int, tuple[int, int, int]] = {}
+
+    for issue in all_issues:
+        if issue.type == IssueType.STORY:
+            children = [
+                c for c in by_parent.get(issue.id, []) if c.type in EXECUTABLE_TYPES
+            ]
+            total = len(children)
+            done = sum(1 for c in children if c.status == IssueStatus.DONE)
+            pct = round((done / total) * 100) if total else 0
+            metrics[issue.id] = (total, done, pct)
+        elif issue.type == IssueType.EPIC:
+            executables: list[Issue] = []
+            for story in by_parent.get(issue.id, []):
+                if story.type == IssueType.STORY:
+                    executables.extend(
+                        c
+                        for c in by_parent.get(story.id, [])
+                        if c.type in EXECUTABLE_TYPES
+                    )
+            executables.extend(
+                c for c in by_parent.get(issue.id, []) if c.type in EXECUTABLE_TYPES
+            )
+            total = len(executables)
+            done = sum(1 for c in executables if c.status == IssueStatus.DONE)
+            pct = round((done / total) * 100) if total else 0
+            metrics[issue.id] = (total, done, pct)
+
+    return metrics
+
+
+def _rollup_dates(
+    own_start: date | None,
+    own_due: date | None,
+    child_starts: list[date],
+    child_ends: list[date],
+) -> tuple[date | None, date | None]:
+    start = own_start or (min(child_starts) if child_starts else None)
+    due = own_due or (max(child_ends) if child_ends else None)
+    return start, due
+
+
 async def to_issue_read(
     db: AsyncSession,
     issue: Issue,
@@ -97,33 +310,77 @@ async def to_issue_read(
     include_children: bool = False,
     include_comments: bool = False,
     names: dict[int, str] | None = None,
+    assignee_map: dict[int, list[int]] | None = None,
+    dependency_map: dict[int, list[int]] | None = None,
+    progress_map: dict[int, tuple[int, int, int]] | None = None,
 ) -> IssueRead:
-    names = names or await user_names(
-        db, {uid for uid in (issue.assignee_id, issue.reporter_id) if uid}
-    )
+    assignee_id = issue.assignee_id
+    assignee_name: str | None = None
+    if assignee_id:
+        name_ids = {assignee_id, issue.reporter_id}
+        names = names or await user_names(db, name_ids)
+        missing = name_ids - set(names)
+        if missing:
+            names = {**names, **(await user_names(db, missing))}
+        assignee_name = names.get(assignee_id)
+
     child_count = 0
     child_done = 0
-    children: list[IssueRead] = []
+    progress_percent = 0
+    if progress_map and issue.id in progress_map:
+        child_count, child_done, progress_percent = progress_map[issue.id]
+    else:
+        kids_result = await db.execute(
+            select(Issue)
+            .where(Issue.parent_id == issue.id, _active_filter())
+            .order_by(Issue.rank.asc(), Issue.id.asc())
+        )
+        kids = list(kids_result.scalars().all())
+        if issue.type in (IssueType.EPIC, IssueType.STORY):
+            executables = [k for k in kids if k.type in EXECUTABLE_TYPES]
+            if issue.type == IssueType.EPIC:
+                story_ids = [k.id for k in kids if k.type == IssueType.STORY]
+                if story_ids:
+                    sub = await db.execute(
+                        select(Issue).where(
+                            Issue.parent_id.in_(story_ids),
+                            Issue.type.in_(EXECUTABLE_TYPES),
+                            _active_filter(),
+                        )
+                    )
+                    executables = list(sub.scalars().all()) + executables
+            child_count = len(executables)
+            child_done = sum(1 for k in executables if k.status == IssueStatus.DONE)
+        else:
+            child_count = len(kids)
+            child_done = sum(1 for k in kids if k.status == IssueStatus.DONE)
+        progress_percent = round((child_done / child_count) * 100) if child_count else 0
 
-    kids_result = await db.execute(
-        select(Issue)
-        .where(Issue.parent_id == issue.id, _active_filter())
-        .order_by(Issue.rank.asc(), Issue.id.asc())
-    )
-    kids = list(kids_result.scalars().all())
-    child_count = len(kids)
-    child_done = sum(1 for kid in kids if kid.status == IssueStatus.DONE)
+    children: list[IssueRead] = []
     if include_children:
-        child_ids = {
-            uid
-            for kid in kids
-            for uid in (kid.assignee_id, kid.reporter_id)
-            if uid
-        }
-        child_names = {**names, **(await user_names(db, child_ids - set(names)))}
+        kids_result = await db.execute(
+            select(Issue)
+            .where(Issue.parent_id == issue.id, _active_filter())
+            .order_by(Issue.rank.asc(), Issue.id.asc())
+        )
+        kids = list(kids_result.scalars().all())
+        child_ids = {uid for kid in kids for uid in (kid.assignee_id, kid.reporter_id) if uid}
+        child_names = {**(names or {}), **(await user_names(db, child_ids - set(names or {})))}
+        child_progress = compute_progress_metrics(kids) if kids else {}
         children = [
-            await to_issue_read(db, kid, names=child_names) for kid in kids
+            await to_issue_read(
+                db,
+                kid,
+                names=child_names,
+                progress_map=child_progress,
+            )
+            for kid in kids
         ]
+
+    dependency_map = dependency_map if dependency_map is not None else await issue_dependency_map(
+        db, [issue.id]
+    )
+    depends_on_ids = dependency_map.get(issue.id, [])
 
     comments: list[IssueCommentRead] = []
     if include_comments:
@@ -134,7 +391,7 @@ async def to_issue_read(
         )
         comment_rows = list(c_result.scalars().all())
         author_ids = {row.author_id for row in comment_rows}
-        cnames = {**names, **(await user_names(db, author_ids - set(names)))}
+        cnames = {**(names or {}), **(await user_names(db, author_ids - set(names or {})))}
         comments = [
             IssueCommentRead(
                 id=row.id,
@@ -147,6 +404,9 @@ async def to_issue_read(
             for row in comment_rows
         ]
 
+    if assignee_name is None and assignee_id and names:
+        assignee_name = names.get(assignee_id)
+
     return IssueRead(
         id=issue.id,
         project_id=issue.project_id,
@@ -158,11 +418,20 @@ async def to_issue_read(
         description=issue.description,
         status=issue.status,
         priority=issue.priority,
-        assignee_id=issue.assignee_id,
-        assignee_name=names.get(issue.assignee_id) if issue.assignee_id else None,
+        assignee_id=assignee_id,
+        assignee_name=assignee_name,
+        assignee_ids=[assignee_id] if assignee_id else [],
+        assignee_names=[assignee_name] if assignee_name else [],
         reporter_id=issue.reporter_id,
-        reporter_name=names.get(issue.reporter_id),
+        reporter_name=(names or {}).get(issue.reporter_id),
         story_points=issue.story_points,
+        estimate_days=issue.estimate_days,
+        severity=issue.severity,
+        environment=issue.environment,
+        steps_to_reproduce=issue.steps_to_reproduce,
+        expected_result=issue.expected_result,
+        actual_result=issue.actual_result,
+        depends_on_ids=depends_on_ids,
         labels=list(issue.labels or []),
         epic_color=issue.epic_color,
         start_date=issue.start_date,
@@ -174,19 +443,24 @@ async def to_issue_read(
         comments=comments,
         child_count=child_count,
         child_done_count=child_done,
+        progress_percent=progress_percent,
     )
 
 
 async def to_sprint_read(db: AsyncSession, sprint: Sprint) -> SprintRead:
-    count_result = await db.execute(
-        select(func.count())
-        .select_from(Issue)
-        .where(
+    issues_result = await db.execute(
+        select(Issue).where(
             Issue.project_id == sprint.project_id,
             Issue.sprint_id == sprint.id,
             _active_filter(),
         )
     )
+    issues = [row for row in issues_result.scalars().all() if row.type in EXECUTABLE_TYPES]
+    total = len(issues)
+    done = sum(1 for row in issues if row.status == IssueStatus.DONE)
+    status_counts: dict[str, int] = {status.value: 0 for status in BOARD_STATUS_ORDER}
+    for row in issues:
+        status_counts[row.status.value] = status_counts.get(row.status.value, 0) + 1
     return SprintRead(
         id=sprint.id,
         project_id=sprint.project_id,
@@ -197,7 +471,11 @@ async def to_sprint_read(db: AsyncSession, sprint: Sprint) -> SprintRead:
         end_date=sprint.end_date,
         created_at=sprint.created_at,
         updated_at=sprint.updated_at,
-        issue_count=int(count_result.scalar() or 0),
+        issue_count=total,
+        executable_total=total,
+        executable_done=done,
+        progress_percent=round((done / total) * 100) if total else 0,
+        status_counts=status_counts,
     )
 
 
@@ -216,6 +494,7 @@ async def list_sprints(db: AsyncSession, project_id: int) -> list[SprintRead]:
 
 
 async def create_sprint(db: AsyncSession, project_id: int, payload: SprintCreate) -> Sprint:
+    _validate_sprint_dates(payload.start_date, payload.end_date)
     sprint = Sprint(
         project_id=project_id,
         name=payload.name.strip(),
@@ -240,6 +519,7 @@ async def update_sprint(db: AsyncSession, sprint: Sprint, payload: SprintUpdate)
         if key == "goal" and isinstance(value, str):
             value = value.strip() or None
         setattr(sprint, key, value)
+    _validate_sprint_dates(sprint.start_date, sprint.end_date)
     await db.commit()
     await db.refresh(sprint)
     return sprint
@@ -357,12 +637,20 @@ async def create_issue(
 ) -> Issue:
     if payload.sprint_id is not None:
         await get_sprint_for_project(db, project.id, payload.sprint_id)
-    if payload.parent_id is not None:
-        parent = await get_issue_for_project(db, project.id, payload.parent_id)
-        if payload.type == IssueType.EPIC:
-            raise HTTPException(status_code=400, detail="Epics cannot have a parent")
-        if parent.type == IssueType.TASK or parent.type == IssueType.BUG:
-            raise HTTPException(status_code=400, detail="Parent must be an epic or story")
+    await _validate_parent_and_sprint(
+        db, project.id, payload.type, payload.parent_id, payload.sprint_id
+    )
+    _validate_dates(payload.start_date, payload.due_date)
+    assignee_id = _resolve_owner_assignee(
+        payload.type,
+        assignee_ids=payload.assignee_ids,
+        assignee_id=payload.assignee_id,
+    )
+    _validate_assignee(payload.type, assignee_id)
+
+    severity = payload.severity if payload.type == IssueType.BUG else None
+    if payload.type == IssueType.BUG and severity is None:
+        severity = BugSeverity.MEDIUM
 
     epic_color = payload.epic_color
     if payload.type == IssueType.EPIC and not epic_color:
@@ -380,14 +668,20 @@ async def create_issue(
         key=key,
         type=payload.type,
         parent_id=payload.parent_id,
-        sprint_id=payload.sprint_id,
+        sprint_id=payload.sprint_id if payload.type in EXECUTABLE_TYPES else None,
         title=payload.title.strip(),
         description=payload.description,
         status=payload.status,
         priority=payload.priority,
-        assignee_id=payload.assignee_id,
+        assignee_id=assignee_id,
         reporter_id=reporter_id,
-        story_points=payload.story_points if payload.type != IssueType.EPIC else None,
+        story_points=payload.story_points if payload.type == IssueType.STORY else None,
+        estimate_days=payload.estimate_days if payload.type == IssueType.TASK else None,
+        severity=severity,
+        environment=payload.environment if payload.type == IssueType.BUG else None,
+        steps_to_reproduce=payload.steps_to_reproduce if payload.type == IssueType.BUG else None,
+        expected_result=payload.expected_result if payload.type == IssueType.BUG else None,
+        actual_result=payload.actual_result if payload.type == IssueType.BUG else None,
         labels=list(payload.labels or []),
         epic_color=epic_color if payload.type == IssueType.EPIC else None,
         start_date=payload.start_date,
@@ -395,26 +689,72 @@ async def create_issue(
         rank=rank,
     )
     db.add(issue)
+    await db.flush()
+    if assignee_id:
+        db.add(IssueAssignee(issue_id=issue.id, user_id=assignee_id))
+    if payload.depends_on_ids and payload.type == IssueType.TASK:
+        await set_issue_dependencies(db, issue, payload.depends_on_ids, project.id)
     await db.commit()
     await db.refresh(issue)
     return issue
 
 
 async def update_issue(db: AsyncSession, issue: Issue, payload: IssueUpdate) -> Issue:
-    data = payload.model_dump(exclude_unset=True, exclude={"clear_parent", "clear_sprint", "clear_assignee"})
+    data = payload.model_dump(
+        exclude_unset=True,
+        exclude={
+            "clear_parent",
+            "clear_sprint",
+            "clear_assignee",
+            "assignee_ids",
+            "depends_on_ids",
+        },
+    )
     if payload.clear_parent:
         issue.parent_id = None
     if payload.clear_sprint:
         issue.sprint_id = None
+
+    next_type = payload.type or issue.type
+    if payload.clear_parent:
+        next_parent = None
+    elif payload.parent_id is not None:
+        next_parent = payload.parent_id
+    else:
+        next_parent = issue.parent_id
+    next_sprint = None if payload.clear_sprint else payload.sprint_id if "sprint_id" in data else issue.sprint_id
+
+    if payload.clear_parent or payload.parent_id is not None or payload.type is not None or payload.sprint_id is not None or payload.clear_sprint:
+        parent_changed = payload.clear_parent or payload.parent_id is not None
+        sprint_changed = payload.clear_sprint or payload.sprint_id is not None
+        type_changed = payload.type is not None
+        if parent_changed or sprint_changed or type_changed:
+            await _validate_parent_and_sprint(
+                db, issue.project_id, next_type, next_parent, next_sprint
+            )
+
+    assignee_id = issue.assignee_id
     if payload.clear_assignee:
-        issue.assignee_id = None
+        assignee_id = None
+    elif payload.assignee_id is not None:
+        assignee_id = payload.assignee_id
+    elif payload.assignee_ids is not None:
+        assignee_id = payload.assignee_ids[0] if payload.assignee_ids else None
+    elif "assignee_id" in data:
+        assignee_id = data.pop("assignee_id")
+
+    if "assignee_id" in data:
+        data.pop("assignee_id")
+
+    next_start = payload.start_date if "start_date" in data else issue.start_date
+    next_due = payload.due_date if "due_date" in data else issue.due_date
+    _validate_dates(next_start, next_due)
 
     if "sprint_id" in data and data["sprint_id"] is not None:
         await get_sprint_for_project(db, issue.project_id, data["sprint_id"])
     if "parent_id" in data and data["parent_id"] is not None:
         if data["parent_id"] == issue.id:
             raise HTTPException(status_code=400, detail="Issue cannot be its own parent")
-        await get_issue_for_project(db, issue.project_id, data["parent_id"])
 
     for key, value in data.items():
         if key == "title" and isinstance(value, str):
@@ -423,11 +763,48 @@ async def update_issue(db: AsyncSession, issue: Issue, payload: IssueUpdate) -> 
             continue
         setattr(issue, key, value)
 
-    if issue.type != IssueType.EPIC:
-        issue.epic_color = None
-        issue.story_points = issue.story_points  # keep
-    else:
+    if issue.type == IssueType.EPIC:
         issue.story_points = None
+        issue.estimate_days = None
+        issue.severity = None
+        issue.environment = None
+        issue.steps_to_reproduce = None
+        issue.expected_result = None
+        issue.actual_result = None
+        issue.sprint_id = None
+    elif issue.type == IssueType.STORY:
+        issue.epic_color = None
+        issue.estimate_days = None
+        issue.severity = None
+        issue.environment = None
+        issue.steps_to_reproduce = None
+        issue.expected_result = None
+        issue.actual_result = None
+        issue.sprint_id = None
+    elif issue.type == IssueType.TASK:
+        issue.epic_color = None
+        issue.story_points = None
+        issue.severity = None
+        issue.environment = None
+        issue.steps_to_reproduce = None
+        issue.expected_result = None
+        issue.actual_result = None
+    elif issue.type == IssueType.BUG:
+        issue.epic_color = None
+        issue.story_points = None
+        issue.estimate_days = None
+
+    if issue.type in EXECUTABLE_TYPES and (
+        payload.clear_assignee or payload.assignee_id is not None or payload.assignee_ids is not None
+    ):
+        _validate_assignee(issue.type, assignee_id)
+    elif issue.type in (IssueType.EPIC, IssueType.STORY):
+        pass
+    issue.assignee_id = assignee_id
+    await set_issue_assignees(db, issue, [assignee_id] if assignee_id else [])
+
+    if payload.depends_on_ids is not None:
+        await set_issue_dependencies(db, issue, payload.depends_on_ids, issue.project_id)
 
     await db.commit()
     await db.refresh(issue)
@@ -437,10 +814,18 @@ async def update_issue(db: AsyncSession, issue: Issue, payload: IssueUpdate) -> 
 async def rank_issue(
     db: AsyncSession, issue: Issue, payload: IssueRankUpdate
 ) -> Issue:
+    sprint_changed = False
     if payload.clear_sprint:
+        sprint_changed = issue.sprint_id is not None
         issue.sprint_id = None
     elif payload.sprint_id is not None:
         await get_sprint_for_project(db, issue.project_id, payload.sprint_id)
+        if issue.type not in EXECUTABLE_TYPES:
+            raise HTTPException(
+                status_code=400,
+                detail="Only tasks and bugs can be assigned to a sprint or backlog queue",
+            )
+        sprint_changed = issue.sprint_id != payload.sprint_id
         issue.sprint_id = payload.sprint_id
 
     if payload.status is not None:
@@ -455,7 +840,10 @@ async def rank_issue(
         after = await get_issue_for_project(db, issue.project_id, payload.after_id)
         after_rank = after.rank
 
-    issue.rank = _compute_rank_between(before_rank, after_rank)
+    if payload.before_id is None and payload.after_id is None and sprint_changed:
+        issue.rank = await _next_rank(db, issue.project_id, issue.sprint_id)
+    else:
+        issue.rank = _compute_rank_between(before_rank, after_rank)
     await db.commit()
     await db.refresh(issue)
     return issue
@@ -503,7 +891,12 @@ async def list_issues(
     if status is not None:
         stmt = stmt.where(Issue.status == status)
     if assignee_id is not None:
-        stmt = stmt.where(Issue.assignee_id == assignee_id)
+        stmt = stmt.where(
+            Issue.id.in_(
+                select(IssueAssignee.issue_id).where(IssueAssignee.user_id == assignee_id)
+            )
+            | (Issue.assignee_id == assignee_id)
+        )
     if epic_id is not None:
         # direct children of epic, or descendants whose parent is a story under epic
         story_ids_result = await db.execute(
@@ -534,47 +927,97 @@ async def board_for_sprint(
     db: AsyncSession, project_id: int, sprint_id: int | None
 ) -> BoardRead:
     rows = await list_issues(db, project_id, sprint_id=sprint_id, backlog=sprint_id is None)
+    rows = [row for row in rows if row.type in EXECUTABLE_TYPES]
     name_ids = {uid for row in rows for uid in (row.assignee_id, row.reporter_id) if uid}
     names = await user_names(db, name_ids)
-    buckets: dict[IssueStatus, list[IssueRead]] = {status: [] for status in IssueStatus}
+    dependency_map = await issue_dependency_map(db, [row.id for row in rows])
+    buckets: dict[IssueStatus, list[IssueRead]] = {status: [] for status in BOARD_STATUS_ORDER}
     for row in rows:
         if row.type == IssueType.EPIC:
             continue
-        buckets[row.status].append(await to_issue_read(db, row, names=names))
+        if row.status not in buckets:
+            buckets[IssueStatus.TODO].append(
+                await to_issue_read(
+                    db, row, names=names, dependency_map=dependency_map
+                )
+            )
+            continue
+        buckets[row.status].append(
+            await to_issue_read(db, row, names=names, dependency_map=dependency_map)
+        )
     return BoardRead(
         sprint_id=sprint_id,
         columns=[
-            BoardColumnRead(status=status, issues=buckets[status]) for status in IssueStatus
+            BoardColumnRead(status=status, issues=buckets[status])
+            for status in BOARD_STATUS_ORDER
         ],
     )
 
 
 async def timeline_for_project(db: AsyncSession, project_id: int) -> TimelineRead:
-    epics = await list_issues(db, project_id, type_=IssueType.EPIC)
-    stories = await list_issues(db, project_id, type_=IssueType.STORY)
-    sprints_result = await db.execute(
-        select(Sprint).where(Sprint.project_id == project_id).order_by(Sprint.start_date.asc().nullslast())
-    )
-    sprints = list(sprints_result.scalars().all())
+    all_issues = await list_issues(db, project_id)
+    epics = [i for i in all_issues if i.type == IssueType.EPIC]
+    stories = [i for i in all_issues if i.type == IssueType.STORY]
+    executables = [i for i in all_issues if i.type in EXECUTABLE_TYPES]
 
     stories_by_epic: dict[int | None, list[Issue]] = {}
     for story in stories:
         stories_by_epic.setdefault(story.parent_id, []).append(story)
 
+    executables_by_story: dict[int | None, list[Issue]] = {}
+    executables_by_epic: dict[int | None, list[Issue]] = {}
+    for item in executables:
+        parent = await db.get(Issue, item.parent_id) if item.parent_id else None
+        if parent and parent.type == IssueType.STORY:
+            executables_by_story.setdefault(parent.id, []).append(item)
+        elif parent and parent.type == IssueType.EPIC:
+            executables_by_epic.setdefault(parent.id, []).append(item)
+
+    def build_executable_reads(
+        items: list[Issue], epic_color: str | None
+    ) -> list[TimelineIssueRead]:
+        reads: list[TimelineIssueRead] = []
+        for item in items:
+            reads.append(
+                TimelineIssueRead(
+                    id=item.id,
+                    key=item.key,
+                    type=item.type,
+                    title=item.title,
+                    parent_id=item.parent_id,
+                    start_date=item.start_date,
+                    due_date=item.due_date,
+                    epic_color=epic_color,
+                    status=item.status,
+                    estimate_days=item.estimate_days,
+                    severity=item.severity,
+                )
+            )
+        return reads
+
     items: list[TimelineIssueRead] = []
     for epic in epics:
         children_stories = stories_by_epic.get(epic.id, [])
         child_reads: list[TimelineIssueRead] = []
-        dates: list = []
+        epic_child_starts: list[date] = []
+        epic_child_ends: list[date] = []
         if epic.start_date:
-            dates.append(epic.start_date)
+            epic_child_starts.append(epic.start_date)
         if epic.due_date:
-            dates.append(epic.due_date)
+            epic_child_ends.append(epic.due_date)
+
         for story in children_stories:
-            if story.start_date:
-                dates.append(story.start_date)
-            if story.due_date:
-                dates.append(story.due_date)
+            story_executables = executables_by_story.get(story.id, [])
+            exec_reads = build_executable_reads(story_executables, epic.epic_color)
+            exec_starts = [e.start_date for e in story_executables if e.start_date]
+            exec_ends = [e.due_date for e in story_executables if e.due_date]
+            story_start, story_due = _rollup_dates(
+                story.start_date, story.due_date, exec_starts, exec_ends
+            )
+            if story_start:
+                epic_child_starts.append(story_start)
+            if story_due:
+                epic_child_ends.append(story_due)
             child_reads.append(
                 TimelineIssueRead(
                     id=story.id,
@@ -582,14 +1025,26 @@ async def timeline_for_project(db: AsyncSession, project_id: int) -> TimelineRea
                     type=story.type,
                     title=story.title,
                     parent_id=story.parent_id,
-                    start_date=story.start_date,
-                    due_date=story.due_date,
+                    start_date=story_start,
+                    due_date=story_due,
                     epic_color=epic.epic_color,
                     status=story.status,
+                    children=exec_reads,
                 )
             )
-        start = epic.start_date or (min(dates) if dates else None)
-        end = epic.due_date or (max(dates) if dates else None)
+
+        direct_exec = executables_by_epic.get(epic.id, [])
+        if direct_exec:
+            child_reads.extend(build_executable_reads(direct_exec, epic.epic_color))
+            for item in direct_exec:
+                if item.start_date:
+                    epic_child_starts.append(item.start_date)
+                if item.due_date:
+                    epic_child_ends.append(item.due_date)
+
+        start, due = _rollup_dates(
+            epic.start_date, epic.due_date, epic_child_starts, epic_child_ends
+        )
         items.append(
             TimelineIssueRead(
                 id=epic.id,
@@ -598,12 +1053,17 @@ async def timeline_for_project(db: AsyncSession, project_id: int) -> TimelineRea
                 title=epic.title,
                 parent_id=None,
                 start_date=start,
-                due_date=end,
+                due_date=due,
                 epic_color=epic.epic_color,
                 status=epic.status,
                 children=child_reads,
             )
         )
+
+    sprints_result = await db.execute(
+        select(Sprint).where(Sprint.project_id == project_id).order_by(Sprint.start_date.asc().nullslast())
+    )
+    sprints = list(sprints_result.scalars().all())
 
     return TimelineRead(
         issues=items,
