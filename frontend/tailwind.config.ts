@@ -54,6 +54,27 @@ const config: Config = {
           dark: "#0284C7",
           light: "#F0F9FF",
         },
+        brand: {
+          DEFAULT: "#4C4CE0",
+          soft: "#ECEBFD",
+        },
+        active: {
+          DEFAULT: "#1F9D5C",
+          bg: "#E7F7EE",
+        },
+        completed: {
+          DEFAULT: "#6B6FA0",
+          bg: "#ECEBFD",
+        },
+        ink: {
+          DEFAULT: "#181B22",
+          dim: "#5B5F73",
+          faint: "#9B9FB5",
+        },
+        line: "#E4E4F3",
+        "border-soft": "#EFEFF9",
+        panel: "#F7F7FD",
+        canvas: "#FFFFFF",
         surface: "var(--color-surface)",
         "surface-container-lowest": "var(--color-surface-container-lowest)",
         "surface-container-low": "var(--color-surface-container-low)",

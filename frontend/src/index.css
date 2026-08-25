@@ -43,6 +43,25 @@
   --color-pink: #ec4899;
   --color-teal: #14b8a6;
 
+  /*
+   * Chronos list palette. Added as new tokens so AMC360 semantic status
+   * colors (success/warning/danger/info) stay unchanged. Spec --border
+   * maps to --color-line to avoid overwriting shadcn --color-border.
+   */
+  --color-brand: #4c4ce0;
+  --color-brand-soft: #ecebfd;
+  --color-active: #1f9d5c;
+  --color-active-bg: #e7f7ee;
+  --color-completed: #6b6fa0;
+  --color-completed-bg: #ecebfd;
+  --color-ink: #181b22;
+  --color-ink-dim: #5b5f73;
+  --color-ink-faint: #9b9fb5;
+  --color-line: #e4e4f3;
+  --color-border-soft: #efeff9;
+  --color-panel: #f7f7fd;
+  --color-canvas: #ffffff;
+
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -546,6 +565,19 @@
   --color-border: #e5e7eb;
   --color-ring: #3758f9;
   --color-destructive: #ef4444;
+  --brand: #4c4ce0;
+  --brand-soft: #ecebfd;
+  --active: #1f9d5c;
+  --active-bg: #e7f7ee;
+  --completed: #6b6fa0;
+  --completed-bg: #ecebfd;
+  --ink: #181b22;
+  --ink-dim: #5b5f73;
+  --ink-faint: #9b9fb5;
+  --border: #e4e4f3;
+  --border-soft: #efeff9;
+  --panel: #f7f7fd;
+  --bg: #ffffff;
   --surface-canvas: #ffffff;
   --surface-page: #f9fafb;
   --surface-recessed: #f3f4f6;
