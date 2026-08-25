@@ -19,6 +19,7 @@ import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { EditProfileDialog } from "./components/edit-profile-dialog";
+import { ProjectsPage } from "./components/projects-page";
 import { BrandWordmark } from "./components/brand-mark";
 import {
   UserAvatar,
@@ -37,7 +38,6 @@ import {
   LoginPage,
   NewReportPage,
   ProjectDetailPage,
-  ProjectsPage,
   ReportsPage,
   TicketDetailPage,
   TicketsPage,
@@ -412,8 +412,17 @@ function AppLayout() {
     window.localStorage.setItem("theme", dark ? "dark" : "light");
   }, [dark]);
 
+  const isProjectWorkspace = /^\/projects\/[^/]+\/?$/.test(pathname);
+  const isProjectsList = pathname === "/projects" || pathname === "/projects/";
+  const isProjectsSurface = isProjectWorkspace || isProjectsList;
+
   return (
-    <div className="min-h-screen bg-gray-50 font-sans text-gray-800">
+    <div
+      className={cn(
+        "flex min-h-screen flex-col font-sans text-gray-800",
+        isProjectsSurface ? "bg-canvas" : "bg-gray-50",
+      )}
+    >
       <header className="sticky top-0 z-30 overflow-visible border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-sm">
         <div className="flex h-14 w-full items-center gap-4 px-6 lg:px-8">
           <Link to="/dashboard" className="flex shrink-0 items-center">
@@ -465,7 +474,12 @@ function AppLayout() {
 
       <EditProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
 
-      <main className="w-full px-6 py-8 lg:px-8">
+      <main
+        className={cn(
+          "w-full flex-1",
+          isProjectsSurface ? "flex min-h-0 flex-col p-0" : "px-6 py-8 lg:px-8",
+        )}
+      >
         <AnimatePresence mode="wait">
           <motion.div
             key={pathname}
@@ -473,7 +487,7 @@ function AppLayout() {
             animate={{ opacity: 1, y: 0 }}
             exit={reduceMotion ? {} : { opacity: 0, y: -4 }}
             transition={{ duration: 0.2 }}
-            className="w-full"
+            className={cn("w-full", isProjectsSurface && "flex min-h-0 flex-1 flex-col")}
           >
             <Routes>
               <Route path="/dashboard" element={<DashboardPage />} />

@@ -89,7 +89,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { api } from "../lib/api";
-import { formatDate } from "../lib/utils";
+import { cn, formatDate } from "../lib/utils";
 import { useAuth } from "../store/auth";
 import { ProjectCalendarPanel } from "../components/project-calendar";
 import { ProjectReportLibrary } from "../components/project-report-library";
@@ -958,19 +958,17 @@ export function ProjectDetailPage() {
   }
 
   return (
-    <div className="w-full">
-      <Link
-        to="/projects"
-        className="mb-5 inline-flex items-center gap-1.5 text-[13px] font-medium text-gray-500 transition hover:text-primary"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Back to projects
-      </Link>
+    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-1 flex-col bg-white">
+      <div className="shrink-0 border-b border-gray-200 px-6 pt-4 lg:px-8">
+        <Link
+          to="/projects"
+          className="mb-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-gray-500 transition hover:text-primary"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to projects
+        </Link>
 
-      <div className="relative overflow-hidden rounded-2xl border border-gray-200/80 bg-white shadow-sm">
-        <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-br from-primary/10 via-info/5 to-transparent" />
-        <div className="relative border-b border-gray-100 px-5 pt-5 sm:px-7">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0 pb-1">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-primary">
@@ -1049,7 +1047,12 @@ export function ProjectDetailPage() {
           </div>
         </div>
 
-        <div className="px-5 py-6 sm:px-7">
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col px-6 py-6 lg:px-8",
+            activeTab === "issues" ? "overflow-hidden" : "overflow-y-auto",
+          )}
+        >
         {activeTab === "details" ? (
           <div className="space-y-8">
             <section>
@@ -1248,13 +1251,15 @@ export function ProjectDetailPage() {
         {activeTab === "tickets" ? <ProjectTicketsPanel projectId={projectId} /> : null}
 
         {activeTab === "issues" && hasProjectManagement && project ? (
-          <ProjectIssuesPanel
-            projectId={projectId}
-            members={[
-              ...(project.team_lead ? [project.team_lead] : []),
-              ...((project.members ?? []).filter((m) => m.id !== project.team_lead_id)),
-            ]}
-          />
+          <div className="flex min-h-0 flex-1 flex-col">
+            <ProjectIssuesPanel
+              projectId={projectId}
+              members={[
+                ...(project.team_lead ? [project.team_lead] : []),
+                ...((project.members ?? []).filter((m) => m.id !== project.team_lead_id)),
+              ]}
+            />
+          </div>
         ) : null}
 
         {activeTab === "reports" ? (
@@ -1308,7 +1313,6 @@ export function ProjectDetailPage() {
           )
         ) : null}
         </div>
-      </div>
 
       <Backdrop
         isOpen={Boolean(previewDoc)}

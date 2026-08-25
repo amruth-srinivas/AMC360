@@ -6,12 +6,17 @@ import {
   Briefcase,
   Building2,
   ChevronDown,
+  FileText,
   FolderKanban,
   Hash,
+  LayoutGrid,
+  LayoutList,
   Mail,
   MapPin,
   Phone,
   Plus,
+  Rows3,
+  Search,
   Trash2,
   User,
   Users,
@@ -86,6 +91,7 @@ type Project = {
 
 type StatusFilter = "all" | ProjectStatus;
 type SortKey = "name" | "client" | "lead" | "status";
+type ViewMode = "table" | "cards" | "compact";
 
 const STATUS_META: Record<
   ProjectStatus,
@@ -107,13 +113,18 @@ const STATUS_PILL: Record<ProjectStatus, { wrap: string; dot: string }> = {
 const PRIMARY_STATUS_FILTERS: StatusFilter[] = ["all", "active", "completed"];
 
 const LIST_GRID =
-  "grid grid-cols-1 items-center gap-x-5 sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1.15fr)_minmax(0,1fr)_7.25rem_1.75rem]";
+  "grid grid-cols-1 items-start gap-x-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1.15fr)_minmax(0,0.95fr)_5.75rem_7.5rem_2rem]";
 
 const SORT_COLUMNS: Array<{ key: SortKey; label: string }> = [
   { key: "name", label: "Project" },
   { key: "client", label: "Client" },
   { key: "lead", label: "Lead" },
-  { key: "status", label: "Status" },
+];
+
+const VIEWS: Array<{ id: ViewMode; label: string; icon: typeof LayoutList }> = [
+  { id: "table", label: "Table", icon: LayoutList },
+  { id: "cards", label: "Cards", icon: LayoutGrid },
+  { id: "compact", label: "Compact", icon: Rows3 },
 ];
 
 function StatusPill({ status }: { status: ProjectStatus }) {
@@ -204,6 +215,14 @@ function useProjects() {
   });
 }
 
+function projectMeta(project: Project) {
+  return {
+    members: project.member_ids?.length ?? 0,
+    contacts: project.contact_persons?.filter((person) => person.name?.trim()).length ?? 0,
+    docs: project.documents?.length ?? 0,
+  };
+}
+
 function ProjectRow({
   project,
   index,
@@ -215,6 +234,7 @@ function ProjectRow({
   canDelete?: boolean;
   onDelete?: (project: Project) => void;
 }) {
+  const meta = projectMeta(project);
   return (
     <motion.div
       initial={{ opacity: 0, y: 4 }}
@@ -224,28 +244,40 @@ function ProjectRow({
     >
       <Link
         to={`/projects/${project.id}`}
-        className={cn(LIST_GRID, "px-5 py-[9px] transition hover:bg-panel")}
+        className={cn(LIST_GRID, "px-6 py-3.5 transition hover:bg-panel")}
       >
         <div className="min-w-0">
           <p className="font-mono text-[10px] leading-none tracking-wide text-ink-faint">{project.project_no}</p>
-          <p className="mt-0.5 truncate text-[13.5px] font-bold text-ink">{project.name}</p>
+          <p className="mt-1 truncate text-[13.5px] font-bold text-ink">{project.name}</p>
+          {project.details?.trim() ? (
+            <p className="mt-0.5 line-clamp-1 text-xs text-ink-dim">{project.details}</p>
+          ) : null}
         </div>
-        <p className="hidden break-words text-sm leading-snug text-ink [overflow-wrap:anywhere] sm:block">
-          {project.client_name}
-        </p>
-        <p className="hidden min-w-0 truncate text-sm text-ink sm:block">
+        <div className="hidden min-w-0 lg:block">
+          <p className="break-words text-sm leading-snug text-ink [overflow-wrap:anywhere]">{project.client_name}</p>
+          {project.customer_name ? (
+            <p className="mt-0.5 truncate text-xs text-ink-dim">{project.customer_name}</p>
+          ) : null}
+        </div>
+        <p className="hidden min-w-0 truncate text-sm text-ink lg:block">
           {project.team_lead?.name ?? "Unassigned"}
         </p>
-        <div className="mt-2 sm:mt-0">
+        <p className="hidden text-sm tabular-nums text-ink-dim lg:block">{meta.members}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 lg:mt-0">
           <StatusPill status={project.status} />
+          {project.is_managed_project ? (
+            <span className="rounded-full bg-panel px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+              Managed
+            </span>
+          ) : null}
         </div>
-        <span className="hidden sm:block" aria-hidden />
+        <span className="hidden lg:block" aria-hidden />
       </Link>
       {canDelete ? (
         <button
           type="button"
           title="Delete project"
-          className="absolute right-4 top-1/2 -translate-y-1/2 rounded-md p-1 text-gray-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
+          className="absolute right-4 top-3.5 rounded-md p-1 text-ink-faint opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -256,6 +288,110 @@ function ProjectRow({
         </button>
       ) : null}
     </motion.div>
+  );
+}
+
+function CompactRow({
+  project,
+  canDelete,
+  onDelete,
+}: {
+  project: Project;
+  canDelete?: boolean;
+  onDelete?: (project: Project) => void;
+}) {
+  return (
+    <div className="group relative border-b border-border-soft last:border-b-0">
+      <Link
+        to={`/projects/${project.id}`}
+        className="flex items-center gap-4 px-6 py-2 transition hover:bg-panel"
+      >
+        <span className="w-28 shrink-0 truncate font-mono text-[10px] text-ink-faint">{project.project_no}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{project.name}</span>
+        <span className="hidden min-w-0 max-w-[16rem] truncate text-sm text-ink-dim md:block">{project.client_name}</span>
+        <StatusPill status={project.status} />
+        <span className="w-7 shrink-0" aria-hidden />
+      </Link>
+      {canDelete ? (
+        <button
+          type="button"
+          title="Delete project"
+          className="absolute right-4 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-faint opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onDelete?.(project);
+          }}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ProjectCard({
+  project,
+  index,
+  canDelete,
+  onDelete,
+}: {
+  project: Project;
+  index: number;
+  canDelete?: boolean;
+  onDelete?: (project: Project) => void;
+}) {
+  const meta = projectMeta(project);
+  return (
+    <motion.article
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: index * 0.03 }}
+      className="group relative flex h-full flex-col border border-border-soft bg-canvas p-4 transition hover:border-line hover:bg-panel"
+    >
+      <Link to={`/projects/${project.id}`} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-start justify-between gap-3">
+          <p className="font-mono text-[10px] tracking-wide text-ink-faint">{project.project_no}</p>
+          <StatusPill status={project.status} />
+        </div>
+        <h3 className="mt-2 text-[15px] font-bold leading-snug text-ink">{project.name}</h3>
+        <p className="mt-1 break-words text-sm text-ink-dim [overflow-wrap:anywhere]">{project.client_name}</p>
+        {project.customer_name ? (
+          <p className="mt-0.5 truncate text-xs text-ink-faint">{project.customer_name}</p>
+        ) : null}
+        {project.details?.trim() ? (
+          <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-ink-dim">{project.details}</p>
+        ) : null}
+        <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-t border-border-soft pt-3 text-xs text-ink-dim">
+          <span className="inline-flex items-center gap-1">
+            <User className="h-3 w-3" />
+            {project.team_lead?.name ?? "Unassigned"}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Users className="h-3 w-3" />
+            {meta.members} {meta.members === 1 ? "member" : "members"}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <Phone className="h-3 w-3" />
+            {meta.contacts} {meta.contacts === 1 ? "contact" : "contacts"}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <FileText className="h-3 w-3" />
+            {meta.docs} {meta.docs === 1 ? "doc" : "docs"}
+          </span>
+        </div>
+      </Link>
+      {canDelete ? (
+        <button
+          type="button"
+          title="Delete project"
+          className="absolute bottom-3 right-3 rounded-md p-1 text-ink-faint opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
+          onClick={() => onDelete?.(project)}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+    </motion.article>
   );
 }
 
@@ -279,6 +415,11 @@ export function ProjectsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [clientFilter, setClientFilter] = useState("all");
   const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [query, setQuery] = useState("");
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const stored = window.localStorage.getItem("chronos.projects.view");
+    return stored === "cards" || stored === "compact" || stored === "table" ? stored : "table";
+  });
 
   const directory = useQuery({
     queryKey: ["users-directory"],
@@ -346,12 +487,29 @@ export function ProjectsPage() {
   }, [allProjects]);
 
   const filteredProjects = useMemo(() => {
+    const needle = query.trim().toLowerCase();
     let list = allProjects;
     if (statusFilter !== "all") {
       list = list.filter((project) => project.status === statusFilter);
     }
     if (clientFilter !== "all") {
       list = list.filter((project) => project.client_name === clientFilter);
+    }
+    if (needle) {
+      list = list.filter((project) => {
+        const haystack = [
+          project.project_no,
+          project.name,
+          project.client_name,
+          project.customer_name,
+          project.details,
+          project.team_lead?.name,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(needle);
+      });
     }
     return [...list].sort((a, b) => {
       if (sortKey === "client") return a.client_name.localeCompare(b.client_name);
@@ -361,13 +519,18 @@ export function ProjectsPage() {
       if (sortKey === "status") return a.status.localeCompare(b.status);
       return a.name.localeCompare(b.name);
     });
-  }, [allProjects, statusFilter, clientFilter, sortKey]);
+  }, [allProjects, statusFilter, clientFilter, query, sortKey]);
 
-  const hasActiveFilters = statusFilter !== "all" || clientFilter !== "all";
+  const hasActiveFilters = statusFilter !== "all" || clientFilter !== "all" || query.trim().length > 0;
+
+  useEffect(() => {
+    window.localStorage.setItem("chronos.projects.view", viewMode);
+  }, [viewMode]);
 
   function clearFilters() {
     setStatusFilter("all");
     setClientFilter("all");
+    setQuery("");
   }
 
   function openCreate() {
@@ -458,61 +621,100 @@ export function ProjectsPage() {
 
   return (
     <>
-    <div className="min-h-[calc(100dvh-3.5rem)] bg-panel px-4 py-5 lg:px-8 lg:py-6">
-      <section className="flex min-h-[32rem] flex-col overflow-hidden rounded-2xl border border-line bg-canvas shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_rgba(15,23,42,0.06)] md:flex-row">
-        <aside className="w-full shrink-0 border-b border-border-soft bg-panel md:w-[13.75rem] md:border-b-0 md:border-r">
-          <nav aria-label="Filter projects" className="space-y-6 px-3 py-5">
+    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-1 bg-canvas">
+      <aside className="hidden w-[15.5rem] shrink-0 overflow-y-auto border-r border-line bg-panel md:block">
+        <nav aria-label="Filter projects" className="space-y-6 px-3 py-5">
+          <div>
+            <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
+              Status
+            </p>
+            <div className="mt-2 space-y-0.5">
+              {[...PRIMARY_STATUS_FILTERS, ...extraStatusFilters].map((status) => (
+                <FilterRailItem
+                  key={status}
+                  label={statusLabel(status)}
+                  count={statusCounts[status]}
+                  active={statusFilter === status}
+                  onClick={() => setStatusFilter(status)}
+                />
+              ))}
+            </div>
+          </div>
+
+          {clientCounts.length > 0 ? (
             <div>
               <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
-                Status
+                Client
               </p>
               <div className="mt-2 space-y-0.5">
-                {[...PRIMARY_STATUS_FILTERS, ...extraStatusFilters].map((status) => (
+                {clientCounts.map(([client, count]) => (
                   <FilterRailItem
-                    key={status}
-                    label={statusLabel(status)}
-                    count={statusCounts[status]}
-                    active={statusFilter === status}
-                    onClick={() => setStatusFilter(status)}
+                    key={client}
+                    label={client}
+                    count={count}
+                    active={clientFilter === client}
+                    onClick={() => setClientFilter((current) => (current === client ? "all" : client))}
                   />
                 ))}
               </div>
             </div>
+          ) : null}
 
-            {clientCounts.length > 0 ? (
-              <div>
-                <p className="px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
-                  Client
-                </p>
-                <div className="mt-2 space-y-0.5">
-                  {clientCounts.map(([client, count]) => (
-                    <FilterRailItem
-                      key={client}
-                      label={client}
-                      count={count}
-                      active={clientFilter === client}
-                      onClick={() => setClientFilter((current) => (current === client ? "all" : client))}
-                    />
-                  ))}
-                </div>
-              </div>
-            ) : null}
+          {hasActiveFilters ? (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="px-1 text-xs font-medium text-brand hover:text-brand/80"
+            >
+              Clear filters
+            </button>
+          ) : null}
+        </nav>
+      </aside>
 
-            {hasActiveFilters ? (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="px-1 text-xs font-medium text-brand hover:text-brand/80"
-              >
-                Clear filters
-              </button>
-            ) : null}
-          </nav>
-        </aside>
-
-        <div className="min-w-0 flex-1 bg-canvas">
-          <div className="flex items-center justify-between gap-3 px-5 py-4">
+      <div className="flex min-w-0 flex-1 flex-col bg-canvas">
+        <div className="flex flex-col gap-3 border-b border-line px-5 py-4 lg:flex-row lg:items-center lg:justify-between lg:px-6">
+          <div className="min-w-0">
             <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Projects</h1>
+            <p className="mt-0.5 text-xs text-ink-dim">
+              {projects.isLoading
+                ? "Loading directory…"
+                : `${filteredProjects.length} of ${allProjects.length} shown`}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <label className="relative min-w-[12rem] flex-1 lg:max-w-xs">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search projects"
+                className="h-9 w-full rounded-md border border-line bg-canvas pl-8 pr-3 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-brand"
+              />
+            </label>
+            <div className="inline-flex rounded-md border border-line p-0.5" role="group" aria-label="Project views">
+              {VIEWS.map((view) => {
+                const Icon = view.icon;
+                const active = viewMode === view.id;
+                return (
+                  <button
+                    key={view.id}
+                    type="button"
+                    title={view.label}
+                    aria-pressed={active}
+                    onClick={() => setViewMode(view.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition",
+                      active ? "bg-brand-soft text-brand" : "text-ink-dim hover:bg-panel hover:text-ink",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{view.label}</span>
+                  </button>
+                );
+              })}
+            </div>
             {canCreateProject ? (
               <button
                 type="button"
@@ -524,15 +726,35 @@ export function ProjectsPage() {
               </button>
             ) : null}
           </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-auto">
+          <div className="border-b border-border-soft bg-panel px-3 py-2 md:hidden">
+            <nav aria-label="Filter projects" className="flex gap-2 overflow-x-auto">
+              {[...PRIMARY_STATUS_FILTERS, ...extraStatusFilters].map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setStatusFilter(status)}
+                  className={cn(
+                    "shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold",
+                    statusFilter === status ? "bg-brand-soft text-brand" : "bg-canvas text-ink-dim",
+                  )}
+                >
+                  {statusLabel(status)}
+                </button>
+              ))}
+            </nav>
+          </div>
 
           {projects.isLoading ? (
-            <div className="border-t border-border-soft">
-              {Array.from({ length: 5 }).map((_, index) => (
+            <div>
+              {Array.from({ length: 8 }).map((_, index) => (
                 <div key={index} className="h-12 animate-pulse border-b border-border-soft bg-panel last:border-b-0" />
               ))}
             </div>
           ) : filteredProjects.length === 0 ? (
-            <div className="mx-5 mb-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-line bg-panel px-6 py-14 text-center">
+            <div className="m-6 flex flex-col items-center justify-center border border-dashed border-line bg-panel px-6 py-16 text-center">
               <FolderKanban className="h-8 w-8 text-ink-faint" />
               <p className="mt-3 text-sm font-medium text-ink">No projects match your filters</p>
               {hasActiveFilters ? (
@@ -545,12 +767,35 @@ export function ProjectsPage() {
                 </button>
               ) : null}
             </div>
+          ) : viewMode === "cards" ? (
+            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {filteredProjects.map((project, index) => (
+                <ProjectCard
+                  key={project.id}
+                  project={project}
+                  index={index}
+                  canDelete={canDeleteProject(project, user)}
+                  onDelete={setDeleteTarget}
+                />
+              ))}
+            </div>
+          ) : viewMode === "compact" ? (
+            <div>
+              {filteredProjects.map((project) => (
+                <CompactRow
+                  key={project.id}
+                  project={project}
+                  canDelete={canDeleteProject(project, user)}
+                  onDelete={setDeleteTarget}
+                />
+              ))}
+            </div>
           ) : (
             <>
               <div
                 className={cn(
                   LIST_GRID,
-                  "hidden border-t border-border-soft bg-panel px-5 py-2 text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-ink-faint sm:grid",
+                  "sticky top-0 z-10 hidden border-b border-border-soft bg-panel px-6 py-2 text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-ink-faint lg:grid",
                 )}
               >
                 {SORT_COLUMNS.map((column) => (
@@ -562,6 +807,8 @@ export function ProjectsPage() {
                     onSort={setSortKey}
                   />
                 ))}
+                <span>Team</span>
+                <SortHeader label="Status" column="status" sortKey={sortKey} onSort={setSortKey} />
                 <span className="sr-only">Actions</span>
               </div>
               {filteredProjects.map((project, index) => (
@@ -576,7 +823,7 @@ export function ProjectsPage() {
             </>
           )}
         </div>
-      </section>
+      </div>
     </div>
 
       {createOpen ? (
