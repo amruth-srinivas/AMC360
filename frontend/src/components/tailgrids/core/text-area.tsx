@@ -13,7 +13,7 @@ const textAreaStyles = cva(
     variants: {
       state: {
         default:
-          "focus:border-input-primary-focus-border focus:ring-input-primary-focus-border/20 border-base-200",
+          "border-base-200 hover:border-gray-300 focus:border-gray-400 focus:ring-gray-200",
         error:
           "border-input-error-focus-border focus:ring-input-error-focus-border/20",
         success:

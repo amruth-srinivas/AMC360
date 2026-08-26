@@ -340,10 +340,12 @@ async def enable_managed_project(
 @router.delete("/{project_id}")
 async def remove_project(
     project_id: int,
-    _: User = Depends(require_roles(RoleEnum.ADMIN)),
+    current_user: User = Depends(require_roles(RoleEnum.ADMIN, RoleEnum.TEAM_LEAD)),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     row = await get_required(db, Project, project_id)
+    if current_user.role == RoleEnum.TEAM_LEAD and row.team_lead_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only delete projects you lead")
     documents = await list_project_documents(db, row.id)
     for document in documents:
         delete_object(document.object_key)

@@ -9,6 +9,7 @@ from app.api.v1 import (
     issues,
     notifications,
     projects,
+    releases,
     report_library,
     reports,
     sprints,
@@ -25,6 +26,7 @@ api_router.include_router(report_library.router)
 api_router.include_router(projects.router)
 api_router.include_router(sprints.router)
 api_router.include_router(issues.router)
+api_router.include_router(releases.router)
 api_router.include_router(templates.router)
 api_router.include_router(reports.router)
 api_router.include_router(health_checks.router)

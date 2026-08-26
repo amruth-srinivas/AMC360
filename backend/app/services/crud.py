@@ -3,7 +3,7 @@ import random
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
@@ -15,17 +15,26 @@ from app.models.entities import (
     CalendarEventTypeConfig,
     DbMetricEntry,
     HealthCheckEntry,
+    Issue,
+    IssueAssignee,
+    IssueComment,
+    IssueDependency,
+    Release,
+    ReleaseEpic,
     NotificationLog,
     Project,
     ProjectDocument,
     ProjectDocumentCategory,
     ProjectMember,
+    ProjectReportDocument,
+    ProjectReportType,
     ProjectStatus,
     RCADocument,
     RCAStatus,
     ReportSubmission,
     ReportTemplate,
     RestorationDrill,
+    Sprint,
     SubmissionStatus,
     Ticket,
     TicketAttachment,
@@ -133,8 +142,120 @@ async def update_project(db: AsyncSession, project: Project, payload: ProjectUpd
 
 
 async def delete_project(db: AsyncSession, project: Project) -> None:
-    await db.execute(delete(ProjectDocument).where(ProjectDocument.project_id == project.id))
-    await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project.id))
+    project_id = project.id
+
+    ticket_ids = list(
+        (await db.execute(select(Ticket.id).where(Ticket.project_id == project_id))).scalars().all()
+    )
+    report_ids = list(
+        (
+            await db.execute(
+                select(ReportSubmission.id).where(ReportSubmission.project_id == project_id)
+            )
+        ).scalars().all()
+    )
+    rca_ids: list[int] = []
+    if ticket_ids:
+        rca_ids = list(
+            (
+                await db.execute(select(RCADocument.id).where(RCADocument.ticket_id.in_(ticket_ids)))
+            ).scalars().all()
+        )
+
+    approval_filters = []
+    if report_ids:
+        approval_filters.append(
+            (Approval.entity_type == "report_submission") & (Approval.entity_id.in_(report_ids))
+        )
+    if ticket_ids:
+        approval_filters.append(
+            (Approval.entity_type == "ticket") & (Approval.entity_id.in_(ticket_ids))
+        )
+    if rca_ids:
+        approval_filters.append(
+            (Approval.entity_type == "rca_document") & (Approval.entity_id.in_(rca_ids))
+        )
+    if approval_filters:
+        await db.execute(delete(Approval).where(or_(*approval_filters)))
+
+    release_ids = list(
+        (await db.execute(select(Release.id).where(Release.project_id == project_id))).scalars().all()
+    )
+    if release_ids:
+        await db.execute(delete(ReleaseEpic).where(ReleaseEpic.release_id.in_(release_ids)))
+        await db.execute(delete(Release).where(Release.project_id == project_id))
+
+    issue_ids = list(
+        (await db.execute(select(Issue.id).where(Issue.project_id == project_id))).scalars().all()
+    )
+    if issue_ids:
+        await db.execute(delete(IssueComment).where(IssueComment.issue_id.in_(issue_ids)))
+        await db.execute(
+            delete(IssueDependency).where(
+                or_(
+                    IssueDependency.issue_id.in_(issue_ids),
+                    IssueDependency.depends_on_issue_id.in_(issue_ids),
+                )
+            )
+        )
+        await db.execute(delete(IssueAssignee).where(IssueAssignee.issue_id.in_(issue_ids)))
+        await db.execute(
+            update(Issue).where(Issue.project_id == project_id).values(parent_id=None)
+        )
+        await db.execute(delete(Issue).where(Issue.project_id == project_id))
+
+    await db.execute(delete(Sprint).where(Sprint.project_id == project_id))
+
+    event_type_ids = list(
+        (
+            await db.execute(
+                select(CalendarEventTypeConfig.id).where(
+                    CalendarEventTypeConfig.project_id == project_id
+                )
+            )
+        ).scalars().all()
+    )
+    calendar_filters = [CalendarEvent.project_id == project_id]
+    if event_type_ids:
+        calendar_filters.append(CalendarEvent.event_type_id.in_(event_type_ids))
+    await db.execute(delete(CalendarEvent).where(or_(*calendar_filters)))
+    await db.execute(
+        delete(CalendarEventTypeConfig).where(CalendarEventTypeConfig.project_id == project_id)
+    )
+
+    report_type_ids = list(
+        (
+            await db.execute(
+                select(ProjectReportType.id).where(ProjectReportType.project_id == project_id)
+            )
+        ).scalars().all()
+    )
+    if report_type_ids:
+        await db.execute(
+            delete(ProjectReportDocument).where(
+                ProjectReportDocument.report_type_id.in_(report_type_ids)
+            )
+        )
+    await db.execute(
+        delete(ProjectReportDocument).where(ProjectReportDocument.project_id == project_id)
+    )
+    await db.execute(delete(ProjectReportType).where(ProjectReportType.project_id == project_id))
+
+    if ticket_ids:
+        await db.execute(delete(RCADocument).where(RCADocument.ticket_id.in_(ticket_ids)))
+        await db.execute(delete(TicketComment).where(TicketComment.ticket_id.in_(ticket_ids)))
+        await db.execute(delete(TicketAttachment).where(TicketAttachment.ticket_id.in_(ticket_ids)))
+        await db.execute(delete(TicketHistory).where(TicketHistory.ticket_id.in_(ticket_ids)))
+        await db.execute(delete(Ticket).where(Ticket.project_id == project_id))
+
+    await db.execute(delete(ReportSubmission).where(ReportSubmission.project_id == project_id))
+    await db.execute(delete(HealthCheckEntry).where(HealthCheckEntry.project_id == project_id))
+    await db.execute(delete(DbMetricEntry).where(DbMetricEntry.project_id == project_id))
+    await db.execute(delete(BackupRun).where(BackupRun.project_id == project_id))
+    await db.execute(delete(RestorationDrill).where(RestorationDrill.project_id == project_id))
+    await db.execute(delete(ProjectDocument).where(ProjectDocument.project_id == project_id))
+    await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project_id))
+
     await db.delete(project)
     await db.commit()
 

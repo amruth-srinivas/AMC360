@@ -40,7 +40,7 @@ import {
 import { api } from "../lib/api";
 import { buildProjectFormData, projectSchema, type ProjectFormValues } from "../lib/project-form";
 import { cn } from "../lib/utils";
-import { useAuth } from "../store/auth";
+import { useAuth } from "../store/use-auth";
 
 const STATUS_COLORS = {
   active: "var(--color-active)",

@@ -13,7 +13,7 @@ const inputStyles = cva(
     variants: {
       state: {
         default:
-          "focus:border-input-primary-focus-border focus:ring-input-primary-focus-border/20 border-base-300 data-invalid:border-input-error-focus-border data-invalid:focus:ring-input-error-focus-border/20",
+          "border-base-300 hover:border-gray-300 focus:border-gray-400 focus:ring-gray-200 data-invalid:border-input-error-focus-border data-invalid:focus:ring-input-error-focus-border/20",
         error:
           "border-input-error-focus-border focus:ring-input-error-focus-border/20",
         success:

@@ -10,6 +10,7 @@ import {
   FolderPlus,
   Home,
   Pencil,
+  Plus,
   RefreshCw,
   Search,
   Trash2,
@@ -49,7 +50,7 @@ import {
   PptxPreviewPane,
 } from "./pptx-preview-pane";
 import { api } from "../lib/api";
-import { useAuth } from "../store/auth";
+import { useAuth } from "../store/use-auth";
 import { cn } from "@/utils/cn";
 
 export type ReportDocument = {
@@ -68,6 +69,7 @@ export type ReportDocument = {
 export type ReportType = {
   id: number;
   project_id: number;
+  parent_id?: number | null;
   name: string;
   description?: string | null;
   frequency_interval?: number | null;
@@ -123,6 +125,27 @@ function documentMatchesQuery(doc: ReportDocument, q: string) {
     (doc.period_label ?? "").toLowerCase().includes(q) ||
     (doc.notes ?? "").toLowerCase().includes(q)
   );
+}
+
+function folderParentId(item: ReportType): number | null {
+  return item.parent_id ?? null;
+}
+
+function childFoldersOf(types: ReportType[], parentId: number | null) {
+  return types.filter((item) => folderParentId(item) === parentId);
+}
+
+function folderPath(types: ReportType[], typeId: number) {
+  const byId = new Map(types.map((item) => [item.id, item]));
+  const path: ReportType[] = [];
+  let current = byId.get(typeId) ?? null;
+  const seen = new Set<number>();
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    path.unshift(current);
+    current = current.parent_id ? (byId.get(current.parent_id) ?? null) : null;
+  }
+  return path;
 }
 
 type NavLocation =
@@ -290,9 +313,11 @@ function CompactAction({
 export function ProjectReportLibrary({
   projectId,
   canManage,
+  initialFolderId = null,
 }: {
   projectId: number;
   canManage: boolean;
+  initialFolderId?: number | null;
 }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -306,6 +331,7 @@ export function ProjectReportLibrary({
   const [search, setSearch] = useState("");
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [editingType, setEditingType] = useState<ReportType | null>(null);
+  const [createParentId, setCreateParentId] = useState<number | null>(null);
   const [typeForm, setTypeForm] = useState<TypeForm>(emptyTypeForm());
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadTypeId, setUploadTypeId] = useState<number | null>(null);
@@ -332,6 +358,24 @@ export function ProjectReportLibrary({
   const types = typesQuery.data ?? [];
   const typeMap = useMemo(() => new Map(types.map((item) => [item.id, item])), [types]);
   const activeType = nav.kind === "root" ? null : typeMap.get(nav.typeId) ?? null;
+  const appliedFolderRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (initialFolderId == null) {
+      appliedFolderRef.current = null;
+      return;
+    }
+    if (appliedFolderRef.current === initialFolderId) return;
+    if (!typeMap.has(initialFolderId)) return;
+    appliedFolderRef.current = initialFolderId;
+    const path = folderPath(types, initialFolderId);
+    setNav({ kind: "type", typeId: initialFolderId });
+    setExpandedTypes((current) => {
+      const next = new Set(current);
+      for (const folder of path) next.add(folder.id);
+      return next;
+    });
+  }, [initialFolderId, typeMap, types]);
 
   useEffect(() => {
     if (nav.kind !== "root" && !typeMap.has(nav.typeId)) {
@@ -437,7 +481,7 @@ export function ProjectReportLibrary({
     const rows: TableRow[] = [];
 
     if (nav.kind === "root") {
-      for (const item of types) {
+      for (const item of childFoldersOf(types, null)) {
         const periods = periodsForType(item);
         const recurring = isRecurringType(item);
         const matchesType =
@@ -446,6 +490,7 @@ export function ProjectReportLibrary({
           (item.description ?? "").toLowerCase().includes(q) ||
           (item.documents ?? []).some((doc) => documentMatchesQuery(doc, q));
         if (!matchesType) continue;
+        const nestedCount = childFoldersOf(types, item.id).length;
         const fileCount = item.documents?.length ?? 0;
         rows.push({
           kind: "folder",
@@ -453,7 +498,9 @@ export function ProjectReportLibrary({
           name: item.name,
           subtitle: recurring
             ? `${formatFrequency(item.frequency_interval, item.frequency_unit)} · ${fileCount} file(s) · ${periods.length} period folder(s)`
-            : `As needed · ${fileCount} file(s) · direct upload`,
+            : nestedCount > 0
+              ? `${nestedCount} subfolder${nestedCount === 1 ? "" : "s"} · ${fileCount} file(s)`
+              : `As needed · ${fileCount} file(s) · direct upload`,
           modified: item.updated_at || item.created_at,
           folderKind: "type",
           typeId: item.id,
@@ -489,6 +536,38 @@ export function ProjectReportLibrary({
               ),
           });
         }
+      }
+
+      for (const child of childFoldersOf(types, activeType.id)) {
+        const periods = periodsForType(child);
+        const recurring = isRecurringType(child);
+        const nestedCount = childFoldersOf(types, child.id).length;
+        const fileCount = child.documents?.length ?? 0;
+        const matchesType =
+          !q ||
+          child.name.toLowerCase().includes(q) ||
+          (child.description ?? "").toLowerCase().includes(q) ||
+          (child.documents ?? []).some((doc) => documentMatchesQuery(doc, q));
+        if (!matchesType) continue;
+        rows.push({
+          kind: "folder",
+          key: `type-${child.id}`,
+          name: child.name,
+          subtitle: recurring
+            ? `${formatFrequency(child.frequency_interval, child.frequency_unit)} · ${fileCount} file(s) · ${periods.length} period folder(s)`
+            : nestedCount > 0
+              ? `${nestedCount} subfolder${nestedCount === 1 ? "" : "s"} · ${fileCount} file(s)`
+              : `As needed · ${fileCount} file(s) · direct upload`,
+          modified: child.updated_at || child.created_at,
+          folderKind: "type",
+          typeId: child.id,
+          canRename: canManage,
+          onOpen: () => {
+            setExpandedTypes((current) => new Set(current).add(child.id));
+            setNav({ kind: "type", typeId: child.id });
+            setSearch("");
+          },
+        });
       }
 
       if (isRecurringType(activeType)) {
@@ -594,18 +673,25 @@ export function ProjectReportLibrary({
     return rows;
   }, [activeType, canManage, nav, projectId, search, types, user?.id]);
 
-  function openCreateType() {
+  function openCreateType(parentId?: number | null) {
     if (!canManage) {
       toast.message("Only the project team lead or an admin can create folders");
       return;
     }
+    const resolvedParent =
+      parentId !== undefined ? parentId : nav.kind === "root" ? null : nav.typeId;
+    setCreateParentId(resolvedParent);
     setEditingType(null);
     setTypeForm(emptyTypeForm());
     setTypeModalOpen(true);
+    if (resolvedParent) {
+      setExpandedTypes((current) => new Set(current).add(resolvedParent));
+    }
   }
 
   function openEditType(item: ReportType) {
     setEditingType(item);
+    setCreateParentId(null);
     setTypeForm({
       name: item.name,
       description: item.description || "",
@@ -650,6 +736,7 @@ export function ProjectReportLibrary({
         description: typeForm.description.trim() || null,
         frequency_interval: typeForm.frequencyEnabled ? typeForm.frequency_interval : null,
         frequency_unit: typeForm.frequencyEnabled ? typeForm.frequency_unit : null,
+        ...(editingType ? {} : { parent_id: createParentId }),
       };
       if (editingType) {
         return api.put<ReportType>(`/projects/${projectId}/report-types/${editingType.id}`, payload);
@@ -660,8 +747,13 @@ export function ProjectReportLibrary({
       await queryClient.invalidateQueries({ queryKey: ["project-report-types", projectId] });
       setTypeModalOpen(false);
       setEditingType(null);
+      setCreateParentId(null);
       setTypeForm(emptyTypeForm());
-      setExpandedTypes((current) => new Set(current).add(saved.id));
+      setExpandedTypes((current) => {
+        const next = new Set(current).add(saved.id);
+        if (saved.parent_id) next.add(saved.parent_id);
+        return next;
+      });
       setNav({ kind: "type", typeId: saved.id });
       toast.success(editingType ? "Folder updated" : "Folder created");
     },
@@ -863,6 +955,117 @@ export function ProjectReportLibrary({
     });
   }
 
+  function renderFolderNodes(parentId: number | null) {
+    const nodes = childFoldersOf(types, parentId);
+    if (nodes.length === 0) return null;
+    return (
+      <ul
+        className={
+          parentId === null
+            ? "space-y-0.5"
+            : "mb-1 ml-7 space-y-0.5 border-l border-gray-200 pl-1.5"
+        }
+      >
+        {nodes.map((item) => {
+          const expanded = expandedTypes.has(item.id);
+          const periods = periodsForType(item);
+          const children = childFoldersOf(types, item.id);
+          const selected = nav.kind !== "root" && nav.typeId === item.id && nav.kind === "type";
+          return (
+            <li key={item.id}>
+              <div className="group flex items-start gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => toggleSidebarType(item.id)}
+                  className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-white hover:text-gray-700"
+                  aria-label={expanded ? "Collapse" : "Expand"}
+                >
+                  <ChevronRight
+                    className={`size-3 transition ${expanded ? "rotate-90" : ""}`}
+                    strokeWidth={2}
+                  />
+                </button>
+                <button
+                  type="button"
+                  title={item.name}
+                  onClick={() => {
+                    setExpandedTypes((current) => new Set(current).add(item.id));
+                    setNav({ kind: "type", typeId: item.id });
+                    setSearch("");
+                  }}
+                  className={`flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
+                    selected
+                      ? "bg-primary/10 font-semibold text-primary"
+                      : "text-gray-700 hover:bg-white"
+                  }`}
+                >
+                  <span className="mt-0.5 shrink-0">
+                    <PetiteIcon tone="amber" icon={expanded ? FolderOpen : Folder} />
+                  </span>
+                  <span className="break-words leading-snug">{item.name}</span>
+                </button>
+                {canManage ? (
+                  <button
+                    type="button"
+                    title={`New subfolder in ${item.name}`}
+                    onClick={() => openCreateType(item.id)}
+                    className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-white hover:text-primary"
+                  >
+                    <Plus className="size-3.5" strokeWidth={2} />
+                  </button>
+                ) : null}
+              </div>
+              {expanded ? (
+                <>
+                  {renderFolderNodes(item.id)}
+                  {isRecurringType(item) ? (
+                    <ul className="mb-1 ml-7 space-y-0.5 border-l border-gray-200 pl-1.5">
+                      {periods.length === 0 ? (
+                        <li className="px-2 py-1 text-[11px] text-gray-400">No period folders yet</li>
+                      ) : (
+                        periods.map((period) => {
+                          const periodSelected =
+                            nav.kind === "period" && nav.typeId === item.id && nav.period === period;
+                          return (
+                            <li key={period}>
+                              <button
+                                type="button"
+                                title={period}
+                                onClick={() => {
+                                  setNav({ kind: "period", typeId: item.id, period });
+                                  setSearch("");
+                                }}
+                                className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
+                                  periodSelected
+                                    ? "bg-primary/10 font-semibold text-primary"
+                                    : "text-gray-600 hover:bg-white"
+                                }`}
+                              >
+                                <span className="mt-0.5 shrink-0">
+                                  <PetiteIcon tone="sky" icon={Folder} />
+                                </span>
+                                <span className="break-words leading-snug">{period}</span>
+                              </button>
+                            </li>
+                          );
+                        })
+                      )}
+                    </ul>
+                  ) : children.length === 0 ? (
+                    <p className="mb-1 ml-10 px-2 py-1 text-[11px] text-gray-400">
+                      Direct uploads · {(item.documents ?? []).length} file
+                      {(item.documents ?? []).length === 1 ? "" : "s"}
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
   const breadcrumb = (
     <div className="flex flex-wrap items-center gap-1.5 text-sm text-gray-600">
       <button
@@ -876,23 +1079,25 @@ export function ProjectReportLibrary({
         <PetiteIcon tone="indigo" icon={Home} />
         Home
       </button>
-      {activeType ? (
-        <>
+      {(activeType ? folderPath(types, activeType.id) : []).map((item) => (
+        <span key={item.id} className="inline-flex items-center gap-1.5">
           <ChevronRight className="size-3 text-gray-300" strokeWidth={2} />
           <button
             type="button"
             onClick={() => {
-              setNav({ kind: "type", typeId: activeType.id });
+              setNav({ kind: "type", typeId: item.id });
               setSearch("");
             }}
             className={`rounded px-1.5 py-0.5 hover:bg-gray-100 ${
-              nav.kind === "type" ? "font-semibold text-gray-900" : "hover:text-primary"
+              nav.kind === "type" && nav.typeId === item.id
+                ? "font-semibold text-gray-900"
+                : "hover:text-primary"
             }`}
           >
-            {activeType.name}
+            {item.name}
           </button>
-        </>
-      ) : null}
+        </span>
+      ))}
       {nav.kind === "period" ? (
         <>
           <ChevronRight className="size-3 text-gray-300" strokeWidth={2} />
@@ -943,95 +1148,7 @@ export function ProjectReportLibrary({
                 {canManage ? "Create a folder to get started." : "No folders yet."}
               </p>
             ) : (
-              <ul className="space-y-0.5">
-                {types.map((item) => {
-                  const expanded = expandedTypes.has(item.id);
-                  const periods = periodsForType(item);
-                  const selected =
-                    nav.kind !== "root" && nav.typeId === item.id && nav.kind === "type";
-                  return (
-                    <li key={item.id}>
-                      <div className="flex items-start gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => toggleSidebarType(item.id)}
-                          className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-white hover:text-gray-700"
-                          aria-label={expanded ? "Collapse" : "Expand"}
-                        >
-                          <ChevronRight
-                            className={`size-3 transition ${expanded ? "rotate-90" : ""}`}
-                            strokeWidth={2}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          title={item.name}
-                          onClick={() => {
-                            setExpandedTypes((current) => new Set(current).add(item.id));
-                            setNav({ kind: "type", typeId: item.id });
-                            setSearch("");
-                          }}
-                          className={`flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm ${
-                            selected
-                              ? "bg-primary/10 font-semibold text-primary"
-                              : "text-gray-700 hover:bg-white"
-                          }`}
-                        >
-                          <span className="mt-0.5 shrink-0">
-                            <PetiteIcon tone="amber" icon={expanded ? FolderOpen : Folder} />
-                          </span>
-                          <span className="break-words leading-snug">{item.name}</span>
-                        </button>
-                      </div>
-                      {expanded ? (
-                        isRecurringType(item) ? (
-                          <ul className="mb-1 ml-8 space-y-0.5 border-l border-gray-200 pl-2">
-                            {periods.length === 0 ? (
-                              <li className="px-2 py-1 text-[11px] text-gray-400">
-                                No period folders yet
-                              </li>
-                            ) : (
-                              periods.map((period) => {
-                                const periodSelected =
-                                  nav.kind === "period" &&
-                                  nav.typeId === item.id &&
-                                  nav.period === period;
-                                return (
-                                  <li key={period}>
-                                    <button
-                                      type="button"
-                                      title={period}
-                                      onClick={() => {
-                                        setNav({ kind: "period", typeId: item.id, period });
-                                        setSearch("");
-                                      }}
-                                      className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
-                                        periodSelected
-                                          ? "bg-primary/10 font-semibold text-primary"
-                                          : "text-gray-600 hover:bg-white"
-                                      }`}
-                                    >
-                                      <span className="mt-0.5 shrink-0">
-                                        <PetiteIcon tone="sky" icon={Folder} />
-                                      </span>
-                                      <span className="break-words leading-snug">{period}</span>
-                                    </button>
-                                  </li>
-                                );
-                              })
-                            )}
-                          </ul>
-                        ) : (
-                          <p className="mb-1 ml-10 px-2 py-1 text-[11px] text-gray-400">
-                            Direct uploads · {(item.documents ?? []).length} file
-                            {(item.documents ?? []).length === 1 ? "" : "s"}
-                          </p>
-                        )
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+              renderFolderNodes(null)
             )}
           </div>
 
@@ -1077,17 +1194,17 @@ export function ProjectReportLibrary({
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Search documents (min. 2 characters)..."
-                    className="h-9 w-full rounded-md border border-gray-200 bg-white py-2 pl-10 pr-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    className="h-9 w-full rounded-md border border-gray-200 bg-white py-2 pl-10 pr-3 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                   />
                 </div>
                 <Button
                   size="sm"
                   variant="outline"
                   className="shrink-0 gap-1.5"
-                  onClick={openCreateType}
+                  onClick={() => openCreateType()}
                 >
                   <PetiteIcon tone="amber" icon={FolderPlus} />
-                  New Folder
+                  {nav.kind === "root" ? "New Folder" : "New subfolder"}
                 </Button>
                 <Button
                   size="sm"
@@ -1193,15 +1310,15 @@ export function ProjectReportLibrary({
                               : "No report folders have been set up for this project yet."
                             : nav.kind === "type"
                               ? activeType && isRecurringType(activeType)
-                                ? "Upload a completed report to create a period folder, or add a template for this type."
-                                : "Upload files directly into this folder. Multi-file upload is supported."
+                                ? "Upload a completed report to create a period folder, add a subfolder, or add a template for this type."
+                                : "Create a subfolder under this folder, or upload files here. Multi-file upload is supported."
                               : "No documents in this period folder yet."}
                         </p>
                         <div className="mt-4 flex flex-wrap justify-center gap-2">
-                          {nav.kind === "root" && canManage ? (
-                            <Button size="sm" className="gap-1.5" onClick={openCreateType}>
+                          {canManage && nav.kind !== "period" ? (
+                            <Button size="sm" className="gap-1.5" onClick={() => openCreateType()}>
                               <PetiteIcon tone="amber" icon={FolderPlus} />
-                              New Folder
+                              {nav.kind === "root" ? "New Folder" : "New subfolder"}
                             </Button>
                           ) : null}
                           <Button
@@ -1418,6 +1535,7 @@ export function ProjectReportLibrary({
           if (!open) {
             setTypeModalOpen(false);
             setEditingType(null);
+            setCreateParentId(null);
             setTypeForm(emptyTypeForm());
           }
         }}
@@ -1427,10 +1545,14 @@ export function ProjectReportLibrary({
             <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
               <div>
                 <h2 className="text-base font-semibold text-gray-900">
-                  {editingType ? "Edit folder" : "New folder"}
+                  {editingType ? "Edit folder" : createParentId ? "New subfolder" : "New folder"}
                 </h2>
                 <p className="text-xs text-gray-500">
-                  Report type folder with optional recurring frequency
+                  {editingType
+                    ? "Update this folder’s name, description, and cadence"
+                    : createParentId
+                      ? `Inside ${typeMap.get(createParentId)?.name ?? "the selected folder"}`
+                      : "Report type folder with optional recurring frequency"}
                 </p>
               </div>
               <CompactAction
@@ -1486,7 +1608,7 @@ export function ProjectReportLibrary({
                           frequency_interval: Math.max(1, Number(event.target.value) || 1),
                         }))
                       }
-                      className="h-8 w-[4.25rem] rounded-md border border-gray-200 px-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                      className="h-8 w-[4.25rem] rounded-md border border-gray-200 px-2.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                     />
                     <select
                       value={typeForm.frequency_unit}
@@ -1496,7 +1618,7 @@ export function ProjectReportLibrary({
                           frequency_unit: event.target.value as TypeForm["frequency_unit"],
                         }))
                       }
-                      className="h-8 min-w-[7.5rem] appearance-none rounded-md border border-gray-200 bg-white bg-[length:12px] bg-[right_0.6rem_center] bg-no-repeat px-2.5 pr-8 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                      className="h-8 min-w-[7.5rem] appearance-none rounded-md border border-gray-200 bg-white bg-[length:12px] bg-[right_0.6rem_center] bg-no-repeat px-2.5 pr-8 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                       style={{
                         backgroundImage:
                           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236b7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E\")",
@@ -1572,7 +1694,7 @@ export function ProjectReportLibrary({
                       setUploadForm((current) => ({ ...current, period_label: "" }));
                     }
                   }}
-                  className="h-9 w-full appearance-none rounded-md border border-gray-200 bg-white px-3 pr-8 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="h-9 w-full appearance-none rounded-md border border-gray-200 bg-white px-3 pr-8 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                 >
                   {types.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -1718,7 +1840,7 @@ export function ProjectReportLibrary({
             <div className="space-y-2 overflow-y-auto px-5 py-4">
               {canManage ? (
                 <div className="mb-2 flex justify-end">
-                  <Button size="sm" className="gap-1.5" onClick={openCreateType}>
+                  <Button size="sm" className="gap-1.5" onClick={() => openCreateType(null)}>
                     <PetiteIcon tone="amber" icon={FolderPlus} />
                     New folder
                   </Button>
@@ -1736,7 +1858,9 @@ export function ProjectReportLibrary({
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <PetiteIcon tone="amber" icon={Folder} />
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-gray-900">{item.name}</p>
+                          <p className="truncate text-sm font-medium text-gray-900">
+                            {folderPath(types, item.id).map((part) => part.name).join(" / ")}
+                          </p>
                           <p className="text-[11px] text-gray-400">
                             {formatFrequency(item.frequency_interval, item.frequency_unit)}
                             {item.has_template ? "" : " · No template"}
@@ -1776,7 +1900,7 @@ export function ProjectReportLibrary({
                             onClick={() => {
                               if (
                                 window.confirm(
-                                  `Delete folder “${item.name}” and all documents inside it?`,
+                                  `Delete folder “${item.name}” and all subfolders and documents inside it?`,
                                 )
                               ) {
                                 deleteTypeMutation.mutate(item.id);

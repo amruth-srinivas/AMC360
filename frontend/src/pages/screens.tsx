@@ -47,7 +47,7 @@ import {
   ArrowLeft,
   Users,
 } from "lucide-react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import type React from "react";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -90,7 +90,7 @@ import {
 } from "../components/ui/table";
 import { api } from "../lib/api";
 import { cn, formatDate } from "../lib/utils";
-import { useAuth } from "../store/auth";
+import { useAuth } from "../store/use-auth";
 import { ProjectCalendarPanel } from "../components/project-calendar";
 import { ProjectReportLibrary } from "../components/project-report-library";
 import type { ReportType } from "../components/project-report-library";
@@ -104,14 +104,11 @@ import {
   needsArrayBufferPreview,
   PptxPreviewPane,
 } from "../components/pptx-preview-pane";
-import {
-  TICKET_ISSUE_TYPES,
-  TicketDetailPanel,
-  issueTypeLabelFromValue,
-  type MaintenanceTicket,
-} from "../components/ticket-detail-panel";
+import { TicketDetailPanel, type MaintenanceTicket } from "../components/ticket-detail-panel";
+import { TICKET_ISSUE_TYPES, issueTypeLabelFromValue } from "../components/ticket-issue-types";
 import { ProjectTicketsPanel } from "../components/project-tickets-panel";
 import { ProjectIssuesPanel } from "../components/project-issues-panel";
+import { ProjectReleasesPanel } from "../components/project-releases-panel";
 
 const LoginDitherBackground = lazy(() =>
   import("../components/login-dither-background").then((m) => ({
@@ -804,6 +801,8 @@ export { ProjectsPage } from "../components/projects-page";
 export function ProjectDetailPage() {
   const { id } = useParams();
   const projectId = Number(id);
+  const location = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const projects = useProjects();
@@ -821,9 +820,12 @@ export function ProjectDetailPage() {
     enabled: Number.isFinite(projectId) && projectId > 0,
   });
 
-  const [activeTab, setActiveTab] = useState<
-    "details" | "tickets" | "reports" | "calendar" | "approvals" | "issues"
-  >("details");
+  type ProjectTab = "details" | "tickets" | "reports" | "calendar" | "approvals" | "issues" | "releases";
+  const [activeTab, setActiveTab] = useState<ProjectTab>(() =>
+    location.pathname.includes("/releases") ? "releases" : "details",
+  );
+  const [issuesFocusId, setIssuesFocusId] = useState<number | null>(null);
+  const [reportsFocusFolderId, setReportsFocusFolderId] = useState<number | null>(null);
   const [managedConfirmOpen, setManagedConfirmOpen] = useState(false);
   const [managedPassword, setManagedPassword] = useState("");
   const [editOpen, setEditOpen] = useState(false);
@@ -877,6 +879,30 @@ export function ProjectDetailPage() {
     (user?.role === "team_lead" && project?.team_lead_id === user.id);
   const hasProjectManagement =
     Boolean(project?.is_managed_project) || project?.status === "active";
+  const showReleasesTab = Boolean(project?.is_managed_project);
+
+  useEffect(() => {
+    if (!location.pathname.includes("/releases")) return;
+    if (project && !project.is_managed_project) {
+      navigate(`/projects/${projectId}`, { replace: true });
+      setActiveTab("details");
+      return;
+    }
+    setActiveTab("releases");
+  }, [location.pathname, project, projectId, navigate]);
+
+  function goToProjectTab(tab: ProjectTab) {
+    setActiveTab(tab);
+    if (tab === "releases") {
+      if (!location.pathname.includes("/releases") || location.pathname.match(/\/releases\/\d+/)) {
+        navigate(`/projects/${projectId}/releases`);
+      }
+      return;
+    }
+    if (location.pathname.includes("/releases")) {
+      navigate(`/projects/${projectId}`);
+    }
+  }
 
   const managedMutation = useMutation({
     mutationFn: (password: string) =>
@@ -910,6 +936,7 @@ export function ProjectDetailPage() {
     { id: "calendar" as const, label: "Calendar", count: projectEvents.length },
     { id: "approvals" as const, label: "Approvals", count: projectApprovals.length },
     ...(hasProjectManagement ? [{ id: "issues" as const, label: "Issues" }] : []),
+    ...(showReleasesTab ? [{ id: "releases" as const, label: "Releases" }] : []),
   ];
 
   async function openDocumentPreview(document: ProjectDocument) {
@@ -1023,7 +1050,7 @@ export function ProjectDetailPage() {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setActiveTab(tab.id)}
+                    onClick={() => goToProjectTab(tab.id)}
                     className={`inline-flex shrink-0 items-center gap-1.5 rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
                       active
                         ? "border-primary bg-primary/[0.04] text-primary"
@@ -1254,6 +1281,7 @@ export function ProjectDetailPage() {
           <div className="flex min-h-0 flex-1 flex-col">
             <ProjectIssuesPanel
               projectId={projectId}
+              openIssueId={issuesFocusId}
               members={[
                 ...(project.team_lead ? [project.team_lead] : []),
                 ...((project.members ?? []).filter((m) => m.id !== project.team_lead_id)),
@@ -1262,8 +1290,27 @@ export function ProjectDetailPage() {
           </div>
         ) : null}
 
+        {activeTab === "releases" && showReleasesTab ? (
+          <ProjectReleasesPanel
+            projectId={projectId}
+            canPublish={canManageReports}
+            onOpenEpic={(issueId) => {
+              setIssuesFocusId(issueId);
+              goToProjectTab("issues");
+            }}
+            onOpenReportsFolder={(folderId) => {
+              setReportsFocusFolderId(folderId);
+              goToProjectTab("reports");
+            }}
+          />
+        ) : null}
+
         {activeTab === "reports" ? (
-          <ProjectReportLibrary projectId={projectId} canManage={canManageReports} />
+          <ProjectReportLibrary
+            projectId={projectId}
+            canManage={canManageReports}
+            initialFolderId={reportsFocusFolderId}
+          />
         ) : null}
 
         {activeTab === "calendar" ? <ProjectCalendarPanel projectId={projectId} /> : null}

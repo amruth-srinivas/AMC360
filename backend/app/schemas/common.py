@@ -14,6 +14,7 @@ from app.models.entities import (
     IssueType,
     ProjectStatus,
     RCAStatus,
+    ReleaseStatus,
     ReportTemplateType,
     RoleEnum,
     SprintStatus,
@@ -582,7 +583,7 @@ class ProjectReportTypeBase(BaseModel):
 
 
 class ProjectReportTypeCreate(ProjectReportTypeBase):
-    pass
+    parent_id: int | None = None
 
 
 class ProjectReportTypeUpdate(BaseModel):
@@ -595,6 +596,7 @@ class ProjectReportTypeUpdate(BaseModel):
 class ProjectReportTypeRead(ProjectReportTypeBase, ORMModel):
     id: int
     project_id: int
+    parent_id: int | None = None
     template_filename: str | None = None
     template_content_type: str | None = None
     has_template: bool = False
@@ -795,6 +797,95 @@ class TimelineSprintMarker(BaseModel):
 class TimelineRead(BaseModel):
     issues: list[TimelineIssueRead]
     sprints: list[TimelineSprintMarker]
+
+
+class ReleaseEpicLink(BaseModel):
+    epic_id: int
+
+
+class ReleaseCreate(BaseModel):
+    version: str = Field(..., min_length=1, max_length=50)
+    target_date: date | None = None
+    description: str | None = None
+    release_notes: str | None = None
+    epic_ids: list[int] = []
+
+
+class ReleaseUpdate(BaseModel):
+    version: str | None = Field(default=None, min_length=1, max_length=50)
+    target_date: date | None = None
+    clear_target_date: bool = False
+    description: str | None = None
+    release_notes: str | None = None
+    status: ReleaseStatus | None = None
+
+
+class ReleaseEpicRead(BaseModel):
+    id: int
+    key: str
+    title: str
+    status: IssueStatus
+    epic_color: str | None = None
+    child_count: int = 0
+    child_done_count: int = 0
+    progress_percent: int = 0
+
+
+class ReleaseIssueRollupRead(BaseModel):
+    id: int
+    key: str
+    title: str
+    type: IssueType
+    status: IssueStatus
+    labels: list[str] = []
+    epic_id: int
+    epic_title: str
+    epic_key: str
+
+
+class ReleaseDocumentRead(BaseModel):
+    id: int
+    title: str
+    filename: str
+    content_type: str | None = None
+    created_at: datetime
+
+
+class ReleaseListItemRead(ORMModel):
+    id: int
+    project_id: int
+    version: str
+    status: ReleaseStatus
+    target_date: date | None = None
+    released_at: datetime | None = None
+    description: str | None = None
+    created_by: int
+    created_at: datetime
+    updated_at: datetime
+    progress_percent: int = 0
+    child_count: int = 0
+    child_done_count: int = 0
+    issue_count: int = 0
+    document_count: int = 0
+    report_folder_id: int | None = None
+    report_folder_name: str | None = None
+    epics: list[ReleaseEpicRead] = []
+
+
+class ReleaseDetailRead(ReleaseListItemRead):
+    release_notes: str | None = None
+    status_history: list[dict[str, Any]] = []
+    issues: list[ReleaseIssueRollupRead] = []
+    documents: list[ReleaseDocumentRead] = []
+
+
+class ReleaseNotesDraftRead(BaseModel):
+    markdown: str
+    existing_notes: str | None = None
+
+
+class ReleasePublishRequest(BaseModel):
+    generate_notes_doc: bool = True
 
 
 TokenResponse.model_rebuild()

@@ -22,7 +22,8 @@ import {
 } from "lucide-react";
 
 import { api } from "../lib/api";
-import { useAuth, type CurrentUser, type PresenceStatus } from "../store/auth";
+import type { CurrentUser, PresenceStatus } from "../store/auth-types";
+import { useAuth } from "../store/use-auth";
 import { Button } from "./ui/button";
 import { FormField, IconInput } from "./ui/form-field";
 import { Backdrop } from "./tailgrids/core/overlay";
@@ -33,7 +34,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./tailgrids/core/dialog";
-import { PRESENCE_OPTIONS, UserAvatar, useAuthenticatedImage } from "./ui/avatar";
+import { UserAvatar } from "./ui/avatar";
+import { PRESENCE_OPTIONS } from "./ui/presence";
+import { useAuthenticatedImage } from "./ui/use-authenticated-image";
 import { Textarea } from "./ui/input";
 import { cn } from "../lib/utils";
 

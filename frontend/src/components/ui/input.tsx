@@ -54,7 +54,7 @@ export function PasswordInput({
       <button
         type="button"
         tabIndex={-1}
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-text-100 hover:text-primary-500"
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-text-100 hover:text-gray-700"
         onClick={() => setShowPassword((value) => !value)}
         aria-label={showPassword ? "Hide password" : "Show password"}
       >

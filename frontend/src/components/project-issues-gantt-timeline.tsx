@@ -235,78 +235,81 @@ function normalizeRange(start: string | null, end: string | null) {
 function buildTasks(issues: TimelineEpic[]): AppGanttTask[] {
   const rows: AppGanttTask[] = [];
 
-  for (const epic of issues) {
-    const stories = epic.children ?? [];
-    const epicRange = normalizeRange(epic.start_date, epic.due_date);
-    if (!epicRange && stories.length === 0) continue;
+  for (const epic of issues ?? []) {
+    const storyRows: AppGanttTask[] = [];
 
-    rows.push({
-      id: epic.id,
-      text: epic.title,
-      type: "summary",
-      open: true,
-      ...taskMeta(epic.status as IssueStatus, "epic"),
-      ...(epicRange
-        ? {
-            start: parseDate(epicRange.dateStart),
-            end: parseDate(epicRange.dateEnd),
-          }
-        : {}),
-    });
+    for (const story of epic.children ?? []) {
+      const childRows: AppGanttTask[] = [];
 
-    for (const story of stories) {
-      const executables = story.children ?? [];
+      for (const item of story.children ?? []) {
+        const range = normalizeRange(item.start_date, item.due_date);
+        if (!range) continue;
+        const start = parseDate(range.dateStart);
+        const end = parseDate(range.dateEnd);
+        if (!start || !end) continue;
+
+        childRows.push({
+          id: item.id,
+          parent: story.id,
+          text: item.title,
+          type: item.type === "bug" ? "bug" : "task",
+          start,
+          end,
+          ...taskMeta(item.status as IssueStatus, item.type),
+        });
+      }
+
       const storyRange = normalizeRange(story.start_date, story.due_date);
+      const storyStart = storyRange ? parseDate(storyRange.dateStart) : undefined;
+      const storyEnd = storyRange ? parseDate(storyRange.dateEnd) : undefined;
 
-      if (executables.length > 0) {
-        rows.push({
+      if (childRows.length > 0) {
+        storyRows.push({
           id: story.id,
           parent: epic.id,
           text: story.title,
           type: "summary",
           open: true,
           ...taskMeta(story.status as IssueStatus, "story"),
-          ...(storyRange
-            ? {
-                start: parseDate(storyRange.dateStart),
-                end: parseDate(storyRange.dateEnd),
-              }
-            : {}),
+          ...(storyStart && storyEnd ? { start: storyStart, end: storyEnd } : {}),
         });
-
-        for (const item of executables) {
-          const range = normalizeRange(item.start_date, item.due_date);
-          if (!range) continue;
-          const start = parseDate(range.dateStart);
-          const end = parseDate(range.dateEnd);
-          if (!start || !end) continue;
-
-          rows.push({
-            id: item.id,
-            parent: story.id,
-            text: item.title,
-            type: item.type === "bug" ? "bug" : "task",
-            start,
-            end,
-            ...taskMeta(item.status as IssueStatus, item.type),
-          });
-        }
-        continue;
+        storyRows.push(...childRows);
+      } else if (storyStart && storyEnd) {
+        storyRows.push({
+          id: story.id,
+          parent: epic.id,
+          text: story.title,
+          type: "story",
+          start: storyStart,
+          end: storyEnd,
+          ...taskMeta(story.status as IssueStatus, "story"),
+        });
       }
+    }
 
-      if (!storyRange) continue;
-      const start = parseDate(storyRange.dateStart);
-      const end = parseDate(storyRange.dateEnd);
-      if (!start || !end) continue;
+    const epicRange = normalizeRange(epic.start_date, epic.due_date);
+    const epicStart = epicRange ? parseDate(epicRange.dateStart) : undefined;
+    const epicEnd = epicRange ? parseDate(epicRange.dateEnd) : undefined;
 
+    if (storyRows.length > 0) {
       rows.push({
-        id: story.id,
-        parent: epic.id,
-        text: story.title,
-        type: "story",
-        start,
-        end,
-        ...taskMeta(story.status as IssueStatus, "story"),
+        id: epic.id,
+        text: epic.title,
+        type: "summary",
+        open: true,
+        ...taskMeta(epic.status as IssueStatus, "epic"),
+        ...(epicStart && epicEnd ? { start: epicStart, end: epicEnd } : {}),
+      });
+      rows.push(...storyRows);
+    } else if (epicStart && epicEnd) {
+      rows.push({
+        id: epic.id,
+        text: epic.title,
+        type: "summary",
+        open: false,
+        start: epicStart,
+        end: epicEnd,
+        ...taskMeta(epic.status as IssueStatus, "epic"),
       });
     }
   }
@@ -470,6 +473,7 @@ export function ProjectIssuesGanttTimeline({
         <Willow fonts={false}>
           <Gantt
             tasks={tasks}
+            links={[]}
             markers={markers}
             scales={scaleConfig.scales}
             cellWidth={scaleConfig.cellWidth}

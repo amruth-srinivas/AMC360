@@ -35,6 +35,7 @@ def _to_type_read(row: ProjectReportType, documents: list[ProjectReportDocument]
     return ProjectReportTypeRead(
         id=row.id,
         project_id=row.project_id,
+        parent_id=row.parent_id,
         name=row.name,
         description=row.description,
         frequency_interval=row.frequency_interval,
@@ -47,6 +48,54 @@ def _to_type_read(row: ProjectReportType, documents: list[ProjectReportDocument]
         updated_at=row.updated_at,
         documents=[ProjectReportDocumentRead.model_validate(item) for item in docs],
     )
+
+
+async def _assert_unique_folder_name(
+    db: AsyncSession,
+    project_id: int,
+    name: str,
+    parent_id: int | None,
+    exclude_id: int | None = None,
+) -> None:
+    stmt = select(ProjectReportType).where(
+        ProjectReportType.project_id == project_id,
+        ProjectReportType.name == name,
+    )
+    if parent_id is None:
+        stmt = stmt.where(ProjectReportType.parent_id.is_(None))
+    else:
+        stmt = stmt.where(ProjectReportType.parent_id == parent_id)
+    if exclude_id is not None:
+        stmt = stmt.where(ProjectReportType.id != exclude_id)
+    existing = await db.execute(stmt)
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="A folder with this name already exists here")
+
+
+async def _resolve_parent(
+    db: AsyncSession, project_id: int, parent_id: int | None
+) -> ProjectReportType | None:
+    if parent_id is None:
+        return None
+    parent = await _get_type_for_project(db, project_id, parent_id)
+    return parent
+
+
+async def _delete_type_tree(db: AsyncSession, row: ProjectReportType) -> None:
+    children_result = await db.execute(
+        select(ProjectReportType).where(ProjectReportType.parent_id == row.id)
+    )
+    for child in children_result.scalars().all():
+        await _delete_type_tree(db, child)
+
+    docs_result = await db.execute(
+        select(ProjectReportDocument).where(ProjectReportDocument.report_type_id == row.id)
+    )
+    for doc in docs_result.scalars().all():
+        delete_object(doc.object_key)
+        await db.delete(doc)
+    delete_object(row.template_object_key)
+    await db.delete(row)
 
 
 async def _get_type_for_project(
@@ -99,21 +148,17 @@ async def create_report_type(
     await assert_can_manage_report_library(project_id, current_user, db)
     await get_required(db, Project, project_id)
 
-    existing = await db.execute(
-        select(ProjectReportType).where(
-            ProjectReportType.project_id == project_id,
-            ProjectReportType.name == payload.name.strip(),
-        )
-    )
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Report type with this name already exists")
+    parent = await _resolve_parent(db, project_id, payload.parent_id)
+    name = payload.name.strip()
+    await _assert_unique_folder_name(db, project_id, name, parent.id if parent else None)
 
     if payload.frequency_interval and not payload.frequency_unit:
         raise HTTPException(status_code=400, detail="frequency_unit is required when interval is set")
 
     row = ProjectReportType(
         project_id=project_id,
-        name=payload.name.strip(),
+        parent_id=parent.id if parent else None,
+        name=name,
         description=(payload.description.strip() if payload.description else None),
         frequency_interval=payload.frequency_interval,
         frequency_unit=payload.frequency_unit if payload.frequency_interval else None,
@@ -140,15 +185,7 @@ async def update_report_type(
 
     if "name" in data and data["name"] is not None:
         data["name"] = data["name"].strip()
-        clash = await db.execute(
-            select(ProjectReportType).where(
-                ProjectReportType.project_id == project_id,
-                ProjectReportType.name == data["name"],
-                ProjectReportType.id != type_id,
-            )
-        )
-        if clash.scalar_one_or_none():
-            raise HTTPException(status_code=400, detail="Report type with this name already exists")
+        await _assert_unique_folder_name(db, project_id, data["name"], row.parent_id, exclude_id=type_id)
 
     if "description" in data and isinstance(data["description"], str):
         data["description"] = data["description"].strip() or None
@@ -183,15 +220,7 @@ async def delete_report_type(
     await assert_can_manage_report_library(project_id, current_user, db)
     row = await _get_type_for_project(db, project_id, type_id)
 
-    docs_result = await db.execute(
-        select(ProjectReportDocument).where(ProjectReportDocument.report_type_id == row.id)
-    )
-    documents = list(docs_result.scalars().all())
-    for doc in documents:
-        delete_object(doc.object_key)
-        await db.delete(doc)
-    delete_object(row.template_object_key)
-    await db.delete(row)
+    await _delete_type_tree(db, row)
     await db.commit()
     return MessageResponse(message="Report type deleted")
 

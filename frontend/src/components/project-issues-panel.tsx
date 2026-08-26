@@ -4,6 +4,7 @@
   PointerSensor,
   closestCorners,
   pointerWithin,
+  useDraggable,
   useDroppable,
   useSensor,
   useSensors,
@@ -16,6 +17,7 @@ import {
   arrayMove,
   useSortable,
   verticalListSortingStrategy,
+  type AnimateLayoutChanges,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,7 +41,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Modal } from "react-aria-components";
 import { toast } from "sonner";
 
@@ -51,15 +54,15 @@ import {
   type IssuePriorityDemo,
   type IssueTypeDemo,
   type IssuesTourApi,
-  typeTextLive,
 } from "./issues-onboarding";
+import { typeTextLive } from "./type-text-live";
 import { ProjectIssuesGanttTimeline } from "./project-issues-gantt-timeline";
 import { Backdrop } from "./tailgrids/core/overlay";
 import { UserAvatar } from "./ui/avatar";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { api } from "../lib/api";
-import { useAuth } from "../store/auth";
+import { useAuth } from "../store/use-auth";
 import { cn } from "../lib/utils";
 
 export type IssueType = "epic" | "story" | "task" | "bug";
@@ -174,6 +177,38 @@ const boardCollisionDetection: CollisionDetection = (args) => {
   if (pointerCollisions.length > 0) return pointerCollisions;
   return closestCorners(args);
 };
+
+const neverAnimateLayout: AnimateLayoutChanges = () => false;
+
+function applyBoardMove(
+  board: BoardRead,
+  moving: Issue,
+  toStatus: IssueStatus,
+  beforeId: number | null,
+  afterId: number | null,
+): BoardRead {
+  const columns = board.columns.map((col) => ({
+    ...col,
+    issues: col.issues.filter((item) => item.id !== moving.id),
+  }));
+  const dest = columns.find((col) => col.status === toStatus);
+  if (!dest) return board;
+  const list = [...dest.issues];
+  const moved = { ...moving, status: toStatus };
+  let at = list.length;
+  if (beforeId != null) {
+    const index = list.findIndex((item) => item.id === beforeId);
+    if (index >= 0) at = index + 1;
+  } else if (afterId != null) {
+    const index = list.findIndex((item) => item.id === afterId);
+    if (index >= 0) at = index;
+  }
+  list.splice(at, 0, moved);
+  return {
+    ...board,
+    columns: columns.map((col) => (col.status === toStatus ? { ...col, issues: list } : col)),
+  };
+}
 
 const SEVERITY_OPTIONS: Array<{ value: BugSeverity; label: string }> = [
   { value: "critical", label: "Critical" },
@@ -696,7 +731,7 @@ function MemberSelect({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-primary/40"
+        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-gray-300"
       >
         {selected ? (
           <>
@@ -722,7 +757,7 @@ function MemberSelect({
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="Search members…"
-                className="w-full rounded-md border border-gray-200 py-1.5 pl-7 pr-2 text-sm outline-none focus:border-primary"
+                className="w-full rounded-md border border-gray-200 py-1.5 pl-7 pr-2 text-sm outline-none hover:border-gray-300 focus:border-gray-400"
                 autoFocus
               />
             </div>
@@ -807,7 +842,7 @@ function EpicSelect({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-primary/40"
+        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-gray-300"
       >
         {selected ? (
           <>
@@ -826,7 +861,7 @@ function EpicSelect({
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-primary"
+              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400"
               autoFocus
             />
           </div>
@@ -864,11 +899,13 @@ function EpicSelect({
 
 function StorySelect({
   stories,
+  epics,
   value,
   onChange,
   emptyLabel = "No parent story",
 }: {
   stories: Issue[];
+  epics: Issue[];
   value: number | null;
   onChange: (id: number | null) => void;
   emptyLabel?: string;
@@ -876,13 +913,40 @@ function StorySelect({
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
+  const epicById = useMemo(() => new Map(epics.map((epic) => [epic.id, epic])), [epics]);
   const selected = stories.find((s) => s.id === value) ?? null;
-  const filtered = stories.filter(
-    (s) =>
-      !q.trim() ||
-      s.title.toLowerCase().includes(q.toLowerCase()) ||
-      s.key.toLowerCase().includes(q.toLowerCase()),
-  );
+  const selectedEpic = selected?.parent_id ? epicById.get(selected.parent_id) ?? null : null;
+
+  const filtered = stories.filter((s) => {
+    if (!q.trim()) return true;
+    const needle = q.toLowerCase();
+    const epic = s.parent_id ? epicById.get(s.parent_id) : null;
+    return (
+      s.title.toLowerCase().includes(needle) ||
+      s.key.toLowerCase().includes(needle) ||
+      Boolean(epic?.title.toLowerCase().includes(needle)) ||
+      Boolean(epic?.key.toLowerCase().includes(needle))
+    );
+  });
+
+  const grouped = useMemo(() => {
+    const byEpic = new Map<number | "none", Issue[]>();
+    for (const story of filtered) {
+      const key =
+        story.parent_id && epicById.has(story.parent_id) ? story.parent_id : "none";
+      const list = byEpic.get(key) ?? [];
+      list.push(story);
+      byEpic.set(key, list);
+    }
+    const groups: Array<{ epic: Issue | null; stories: Issue[] }> = [];
+    for (const epic of epics) {
+      const list = byEpic.get(epic.id);
+      if (list?.length) groups.push({ epic, stories: list });
+    }
+    const orphans = byEpic.get("none");
+    if (orphans?.length) groups.push({ epic: null, stories: orphans });
+    return groups;
+  }, [filtered, epics, epicById]);
 
   useEffect(() => {
     if (!open) return;
@@ -898,30 +962,35 @@ function StorySelect({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-emerald-400/50"
+        className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-left text-sm hover:border-emerald-400/50"
       >
         {selected ? (
           <>
             <TypeIcon type="story" />
-            <span className="min-w-0 flex-1 truncate text-gray-800">{selected.title}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-gray-800">{selected.title}</span>
+              <span className="block truncate text-[11px] text-gray-400">
+                {selectedEpic ? `Epic · ${selectedEpic.title}` : "No epic"}
+              </span>
+            </span>
           </>
         ) : (
           <span className="text-gray-400">{emptyLabel}</span>
         )}
-        <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-gray-400" />
       </button>
       {open ? (
-        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] max-h-56 w-full min-w-[240px] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
+        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] max-h-72 w-full min-w-[240px] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
           <div className="border-b border-gray-100 p-2">
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Search stories…"
-              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none focus:border-primary"
+              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400"
               autoFocus
             />
           </div>
-          <div className="max-h-40 overflow-y-auto py-1">
+          <div className="max-h-56 overflow-y-auto py-1">
             <button
               type="button"
               className="flex w-full px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
@@ -935,19 +1004,47 @@ function StorySelect({
             {filtered.length === 0 ? (
               <p className="px-3 py-2 text-xs text-gray-400">No stories yet — create one under an epic first</p>
             ) : (
-              filtered.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50/80"
-                  onClick={() => {
-                    onChange(s.id);
-                    setOpen(false);
-                  }}
-                >
-                  <TypeIcon type="story" />
-                  <span className="truncate">{s.title}</span>
-                </button>
+              grouped.map((group) => (
+                <div key={group.epic?.id ?? "none"}>
+                  <div className="flex items-center gap-1.5 px-3 pb-1 pt-2">
+                    {group.epic ? (
+                      <>
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: group.epic.epic_color || "#8B5CF6" }}
+                        />
+                        <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-violet-700">
+                          {group.epic.title}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
+                        No epic
+                      </span>
+                    )}
+                  </div>
+                  {group.stories.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50/80"
+                      onClick={() => {
+                        onChange(s.id);
+                        setOpen(false);
+                      }}
+                    >
+                      <TypeIcon type="story" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{s.title}</span>
+                        {group.epic ? (
+                          <span className="block truncate text-[11px] text-gray-400">
+                            {group.epic.title}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               ))
             )}
           </div>
@@ -989,7 +1086,7 @@ function PillSelect<T extends string>({
         className={cn(
           "inline-flex items-center gap-2 text-left transition",
           block
-            ? "h-11 w-full justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 hover:border-primary/40"
+            ? "h-11 w-full justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 hover:border-gray-300"
             : "rounded-md border border-transparent hover:border-gray-200",
         )}
       >
@@ -1076,7 +1173,7 @@ function IssueContextBadges({
           onOpen?.(story.id);
         }}
         className={cn(
-          "inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
+          "inline-flex min-w-0 max-w-full flex-1 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
           "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-100",
           onOpen && "cursor-pointer",
           chipClassName,
@@ -1099,7 +1196,7 @@ function IssueContextBadges({
           onOpen?.(epic.id);
         }}
         className={cn(
-          "inline-flex max-w-[9rem] shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
+          "inline-flex min-w-0 max-w-full flex-1 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
           onOpen && "cursor-pointer",
           chipClassName,
         )}
@@ -1123,7 +1220,7 @@ function IssueContextBadges({
 
   if (chips.length === 0) return null;
 
-  return <span className={cn("inline-flex shrink-0 items-center gap-1", className)}>{chips}</span>;
+  return <span className={cn("flex min-w-0 max-w-full items-center gap-1", className)}>{chips}</span>;
 }
 
 function storiesUnderEpic(issues: Issue[], epicId: number) {
@@ -1142,6 +1239,72 @@ function directEpicChildren(issues: Issue[], epicId: number) {
   return issues
     .filter((i) => i.type !== "epic" && i.type !== "story" && i.parent_id === epicId)
     .sort((a, b) => a.rank - b.rank || a.id - b.id);
+}
+
+function resolveHierarchyParentId(
+  moving: Issue,
+  over: Issue,
+  byId: Map<number, Issue>,
+): { parentId: number } | { error: string; silent?: boolean } {
+  if (moving.id === over.id) return { error: "Can't drop onto itself", silent: true };
+  if (moving.type === "epic") return { error: "Epics can't be nested" };
+
+  const overParent = over.parent_id ? byId.get(over.parent_id) : null;
+  let parentId: number | null = null;
+
+  if (moving.type === "story") {
+    if (over.type === "epic") parentId = over.id;
+    else if (over.type === "story") parentId = over.parent_id;
+    else if (overParent?.type === "epic") parentId = overParent.id;
+    else if (overParent?.type === "story") parentId = overParent.parent_id;
+    if (parentId == null) return { error: "Stories must be dropped onto an epic" };
+    if (parentId === moving.id) return { error: "Can't drop a story onto its own work" };
+  } else if (moving.type === "task") {
+    if (over.type === "story") parentId = over.id;
+    else if ((over.type === "task" || over.type === "bug") && overParent?.type === "story") {
+      parentId = overParent.id;
+    } else if (over.type === "epic") {
+      return { error: "Tasks must be dropped onto a story" };
+    }
+    if (parentId == null) return { error: "Tasks must be dropped onto a story" };
+  } else if (moving.type === "bug") {
+    if (over.type === "story" || over.type === "epic") parentId = over.id;
+    else if (over.type === "task" || over.type === "bug") parentId = over.parent_id;
+    if (parentId == null) return { error: "Bugs must be dropped onto a story or epic" };
+  } else {
+    return { error: "This item can't be moved in the epic tree" };
+  }
+
+  if (parentId === moving.parent_id) return { error: "already", silent: true };
+  return { parentId };
+}
+
+function HierarchyDroppable({
+  issue,
+  id,
+  className,
+  style,
+  children,
+}: {
+  issue: Issue;
+  id?: string;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: id ?? `tree-drop-${issue.id}`,
+    data: { kind: "hierarchy-drop", issue },
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(className, isOver && "rounded-md bg-sky-50 ring-1 ring-inset ring-sky-300")}
+    >
+      {children}
+    </div>
+  );
 }
 
 function hierarchyRefLabel(type: Issue["type"], index: number): string {
@@ -1259,18 +1422,48 @@ function EpicTreeIssueRow({
 }) {
   const showProgress = tier === "story" && (issue.child_count ?? 0) > 0;
   const pct = issue.progress_percent ?? 0;
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    isDragging,
+  } = useDraggable({
+    id: `tree-drag-${issue.id}`,
+    data: { kind: "hierarchy", issue },
+  });
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: `tree-drop-${issue.id}`,
+    data: { kind: "hierarchy-drop", issue },
+  });
+
+  function setNodeRef(node: HTMLElement | null) {
+    setDragRef(node);
+    setDropRef(node);
+  }
 
   return (
     <div className="relative">
       <TreeRowConnector color={epicColor} />
       <div
+        ref={setNodeRef}
         className={cn(
           "group flex w-full items-center gap-1.5 rounded-md border border-transparent py-2 pr-3 transition",
           tier === "story" ? "pl-0 hover:bg-white hover:shadow-sm" : "pl-0 hover:bg-white/90",
           issue.type === "bug" && "hover:bg-rose-50/40",
+          isOver && "bg-sky-50 ring-1 ring-inset ring-sky-300",
+          isDragging && "opacity-40",
         )}
       >
         {leading ?? <span className="w-5 shrink-0" aria-hidden />}
+        <button
+          type="button"
+          className="shrink-0 cursor-grab touch-none text-gray-300 hover:text-gray-500"
+          {...attributes}
+          {...listeners}
+          aria-label="Drag to another epic or story"
+        >
+          <GripVertical className="h-4 w-4" aria-hidden />
+        </button>
         <button
           type="button"
           onClick={() => onOpen(issue.id)}
@@ -1325,6 +1518,19 @@ function EpicTreeIssueRow({
   );
 }
 
+function backlogCollisionDetection(args: Parameters<CollisionDetection>[0]) {
+  const pointerHits = pointerWithin(args);
+  if (pointerHits.length > 0) {
+    const treeRows = pointerHits.filter((hit) => {
+      const id = String(hit.id);
+      return id.startsWith("tree-drop-") && !id.startsWith("tree-drop-zone-");
+    });
+    if (treeRows.length > 0) return treeRows;
+    return pointerHits;
+  }
+  return closestCorners(args);
+}
+
 function destinationLabel(targetSprintId: number | null, sprints: Sprint[]): string {
   if (targetSprintId == null) return "Backlog";
   return sprints.find((s) => s.id === targetSprintId)?.name ?? "Sprint";
@@ -1354,6 +1560,48 @@ function orderedIssueIds(issues: Issue[], ids: Iterable<number>): number[] {
     .filter((issue) => idSet.has(issue.id))
     .sort((a, b) => a.rank - b.rank || a.id - b.id)
     .map((issue) => issue.id);
+}
+
+function applySprintMove(
+  issues: Issue[],
+  issueIds: number[],
+  targetSprintId: number | null,
+): Issue[] {
+  const idSet = new Set(issueIds);
+  return issues.map((item) =>
+    idSet.has(item.id) ? { ...item, sprint_id: targetSprintId } : item,
+  );
+}
+
+function applyParentMove(issues: Issue[], issueId: number, newParentId: number): Issue[] {
+  const moving = issues.find((item) => item.id === issueId);
+  if (!moving || moving.parent_id === newParentId) return issues;
+  const oldParentId = moving.parent_id;
+  const isDone = moving.status === "done";
+  return issues.map((item) => {
+    if (item.id === issueId) return { ...item, parent_id: newParentId };
+    if (oldParentId != null && item.id === oldParentId) {
+      const nextCount = Math.max(0, (item.child_count ?? 1) - 1);
+      const nextDone = Math.max(0, (item.child_done_count ?? 0) - (isDone ? 1 : 0));
+      return {
+        ...item,
+        child_count: nextCount,
+        child_done_count: nextDone,
+        progress_percent: nextCount ? Math.round((nextDone / nextCount) * 100) : 0,
+      };
+    }
+    if (item.id === newParentId) {
+      const nextCount = (item.child_count ?? 0) + 1;
+      const nextDone = (item.child_done_count ?? 0) + (isDone ? 1 : 0);
+      return {
+        ...item,
+        child_count: nextCount,
+        child_done_count: nextDone,
+        progress_percent: nextCount ? Math.round((nextDone / nextCount) * 100) : 0,
+      };
+    }
+    return item;
+  });
 }
 
 function IssueDropSection({
@@ -1490,6 +1738,7 @@ function SortableIssueRow({
   selected = false,
   onToggleSelect,
   display = DEFAULT_SPRINT_LIST_DISPLAY,
+  readOnly = false,
 }: {
   issue: Issue;
   onOpen: (id: number) => void;
@@ -1499,10 +1748,12 @@ function SortableIssueRow({
   selected?: boolean;
   onToggleSelect?: (issueId: number) => void;
   display?: SprintListDisplayConfig;
+  readOnly?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: `issue-${issue.id}`,
     data: { issue },
+    disabled: readOnly,
   });
   const isDone = issue.status === "done";
   const dateRange = [formatDate(issue.start_date), formatDate(issue.due_date)].filter(Boolean);
@@ -1538,15 +1789,17 @@ function SortableIssueRow({
           <Check className="h-3 w-3" strokeWidth={3} />
         </button>
       ) : null}
-      <button
-        type="button"
-        className="shrink-0 cursor-grab touch-none text-gray-300 hover:text-gray-500"
-        {...attributes}
-        {...listeners}
-        aria-label="Drag to reorder"
-      >
-        <GripVertical className="h-4 w-4" aria-hidden />
-      </button>
+      {readOnly ? null : (
+        <button
+          type="button"
+          className="shrink-0 cursor-grab touch-none text-gray-300 hover:text-gray-500"
+          {...attributes}
+          {...listeners}
+          aria-label="Drag to reorder"
+        >
+          <GripVertical className="h-4 w-4" aria-hidden />
+        </button>
+      )}
       {display.type ? (
         <span className="shrink-0">
           <HierarchyLevelPill type={issue.type} />
@@ -2167,7 +2420,7 @@ function CreateIssueDialog({
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="What needs to be done?"
                 className={cn(
-                  "h-10 w-full rounded-lg border border-gray-200 px-3 text-sm outline-none focus:border-primary",
+                  "h-10 w-full rounded-lg border border-gray-200 px-3 text-sm outline-none hover:border-gray-300 focus:border-gray-400",
                   demoTyping && "tour-demo-typing border-primary ring-2 ring-primary/25",
                 )}
                 readOnly={demoTyping}
@@ -2225,7 +2478,12 @@ function CreateIssueDialog({
                   Parent story <span className="text-rose-500">*</span>
                 </p>
                 {stories.length > 0 ? (
-                  <StorySelect stories={stories} value={parentStoryId} onChange={setParentStoryId} />
+                  <StorySelect
+                    stories={stories}
+                    epics={epics}
+                    value={parentStoryId}
+                    onChange={setParentStoryId}
+                  />
                 ) : (
                   <p className="rounded-lg border border-dashed border-emerald-200 bg-emerald-50/40 px-3 py-2.5 text-xs text-emerald-800">
                     Create a story under an epic first.
@@ -2241,6 +2499,7 @@ function CreateIssueDialog({
                   {stories.length > 0 ? (
                     <StorySelect
                       stories={stories}
+                      epics={epics}
                       value={parentStoryId}
                       onChange={(id) => {
                         setParentStoryId(id);
@@ -2459,7 +2718,7 @@ function CreateIssueDialog({
                 onChange={(e) => setDescription(e.target.value)}
                 rows={4}
                 className={cn(
-                  "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary",
+                  "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none hover:border-gray-300 focus:border-gray-400",
                   demoTyping && "tour-demo-typing border-primary ring-2 ring-primary/25",
                 )}
                 placeholder="Optional details…"
@@ -2820,6 +3079,7 @@ function IssueDetailDrawer({
                           <p className="mb-1.5 text-[11px] text-gray-400">Parent story</p>
                           <StorySelect
                             stories={stories.filter((s) => s.id !== issue.id)}
+                            epics={epics}
                             value={
                               issue.parent_id && stories.some((s) => s.id === issue.parent_id)
                                 ? issue.parent_id
@@ -3290,6 +3550,7 @@ function BacklogView({
     type: "task",
   });
   const [deleteTarget, setDeleteTarget] = useState<Issue | null>(null);
+  const [showCompletedSprints, setShowCompletedSprints] = useState(false);
   const [displayBySection, setDisplayBySection] = useState<Record<string, SprintListDisplayConfig>>(
     () => loadSprintDisplayStore(projectId),
   );
@@ -3360,6 +3621,17 @@ function BacklogView({
   const stories = issues.filter((i) => i.type === "story");
   const byId = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues]);
   const openSprints = sprints.filter((s) => s.status !== "completed");
+  const completedSprints = useMemo(
+    () =>
+      sprints
+        .filter((s) => s.status === "completed")
+        .sort((a, b) => {
+          const aDate = a.end_date ?? a.start_date ?? "";
+          const bDate = b.end_date ?? b.start_date ?? "";
+          return bDate.localeCompare(aDate) || b.id - a.id;
+        }),
+    [sprints],
+  );
 
   function issuesIn(sprintId: number | null) {
     return issues.filter(
@@ -3416,15 +3688,28 @@ function BacklogView({
   ) {
     if (issueIds.length === 0) return;
 
-    if (issueIds.length === 1) {
-      await api.patch(`/projects/${projectId}/issues/${issueIds[0]}/rank`, {
-        sprint_id: targetSprintId,
-        clear_sprint: targetSprintId == null,
-        before_id: singleBeforeId,
-        after_id: singleAfterId,
-      });
-    } else {
-      await rankIssueBatch(projectId, issueIds, targetSprintId, anchorAfterId);
+    const previous = queryClient.getQueryData<Issue[]>(["project-issues", projectId]);
+    flushSync(() => {
+      queryClient.setQueryData<Issue[]>(["project-issues", projectId], (current) =>
+        current ? applySprintMove(current, issueIds, targetSprintId) : current,
+      );
+      setActiveId(null);
+    });
+
+    try {
+      if (issueIds.length === 1) {
+        await api.patch(`/projects/${projectId}/issues/${issueIds[0]}/rank`, {
+          sprint_id: targetSprintId,
+          clear_sprint: targetSprintId == null,
+          before_id: singleBeforeId,
+          after_id: singleAfterId,
+        });
+      } else {
+        await rankIssueBatch(projectId, issueIds, targetSprintId, anchorAfterId);
+      }
+    } catch (error) {
+      if (previous) queryClient.setQueryData(["project-issues", projectId], previous);
+      throw error;
     }
 
     const dest = destinationLabel(targetSprintId, sprints);
@@ -3435,7 +3720,6 @@ function BacklogView({
           : `Moved ${issueIds.length} issues to ${dest}`),
     );
     clearIssueSelection();
-    await queryClient.invalidateQueries({ queryKey: ["project-issues", projectId] });
     onRefresh();
   }
 
@@ -3453,11 +3737,66 @@ function BacklogView({
   }
 
   async function handleDragEnd(event: DragEndEvent) {
-    setActiveId(null);
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (!over || active.id === over.id) {
+      setActiveId(null);
+      return;
+    }
+
+    const activeKind = (active.data.current as { kind?: string; issue?: Issue } | undefined)?.kind;
+    if (activeKind === "hierarchy") {
+      const moving = (active.data.current as { issue?: Issue }).issue;
+      const overIssue = (over.data.current as { issue?: Issue } | undefined)?.issue;
+      if (!moving || !overIssue) {
+        setActiveId(null);
+        return;
+      }
+      const result = resolveHierarchyParentId(moving, overIssue, byId);
+      if ("error" in result) {
+        setActiveId(null);
+        if (!result.silent) toast.error(result.error);
+        return;
+      }
+      const parent = byId.get(result.parentId);
+      const previous = queryClient.getQueryData<Issue[]>(["project-issues", projectId]);
+      flushSync(() => {
+        queryClient.setQueryData<Issue[]>(["project-issues", projectId], (current) =>
+          current ? applyParentMove(current, moving.id, result.parentId) : current,
+        );
+        if (parent?.type === "epic") {
+          setExpandedEpics((current) => ({ ...current, [parent.id]: true }));
+        } else if (parent?.type === "story") {
+          setExpandedStories((current) => ({ ...current, [parent.id]: true }));
+          if (parent.parent_id) {
+            setExpandedEpics((current) => ({ ...current, [parent.parent_id as number]: true }));
+          }
+        }
+        setActiveId(null);
+      });
+      try {
+        await api.patch(`/projects/${projectId}/issues/${moving.id}`, {
+          parent_id: result.parentId,
+        });
+        const dest =
+          parent?.type === "epic"
+            ? `epic “${parent.title}”`
+            : parent?.type === "story"
+              ? `story “${parent.title}”`
+              : "the new parent";
+        toast.success(`Moved to ${dest}`);
+        onRefresh();
+      } catch (error) {
+        if (previous) queryClient.setQueryData(["project-issues", projectId], previous);
+        toast.error(error instanceof Error ? error.message : "Move failed");
+      }
+      return;
+    }
+
     const activeIssue = (active.data.current as { issue?: Issue } | undefined)?.issue;
-    if (!activeIssue) return;
+    if (!activeIssue) {
+      setActiveId(null);
+      return;
+    }
 
     const movingIds =
       selectedIssueIds.has(activeIssue.id) && selectedIssueIds.size > 1
@@ -3475,7 +3814,10 @@ function BacklogView({
     } else if (overId.startsWith("issue-")) {
       const overIssueId = Number(overId.replace("issue-", ""));
       const overIssue = issues.find((i) => i.id === overIssueId);
-      if (!overIssue) return;
+      if (!overIssue) {
+        setActiveId(null);
+        return;
+      }
       targetSprintId = overIssue.sprint_id ?? null;
       if (movingIds.length === 1) {
         const list = issuesIn(targetSprintId).map((i) => i.id);
@@ -3497,6 +3839,7 @@ function BacklogView({
         afterId = overIssueId;
       }
     } else {
+      setActiveId(null);
       return;
     }
 
@@ -3504,8 +3847,14 @@ function BacklogView({
       const issue = issues.find((i) => i.id === id);
       return issue && (issue.sprint_id ?? null) === targetSprintId;
     });
-    if (movingIds.length === 1 && allSameSprint && beforeId == null && afterId == null) return;
-    if (movingIds.length > 1 && allSameSprint) return;
+    if (movingIds.length === 1 && allSameSprint && beforeId == null && afterId == null) {
+      setActiveId(null);
+      return;
+    }
+    if (movingIds.length > 1 && allSameSprint) {
+      setActiveId(null);
+      return;
+    }
 
     try {
       const reorderedOnly =
@@ -3527,7 +3876,9 @@ function BacklogView({
 
   const activeIssue = activeId?.startsWith("issue-")
     ? issues.find((i) => i.id === Number(activeId.replace("issue-", "")))
-    : null;
+    : activeId?.startsWith("tree-drag-")
+      ? issues.find((i) => i.id === Number(activeId.replace("tree-drag-", "")))
+      : null;
 
   const draggingIds =
     activeIssue && selectedIssueIds.has(activeIssue.id) && selectedIssueIds.size > 1
@@ -3540,9 +3891,10 @@ function BacklogView({
     <>
       <DndContext
         sensors={sensors}
-        collisionDetection={pointerWithin}
+        collisionDetection={backlogCollisionDetection}
         onDragStart={(e) => setActiveId(String(e.active.id))}
         onDragEnd={handleDragEnd}
+        onDragCancel={() => setActiveId(null)}
       >
         <div className="space-y-4">
           <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
@@ -3586,7 +3938,9 @@ function BacklogView({
           <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
             <div className="border-b border-gray-100 px-4 py-3">
               <h3 className="text-sm font-semibold text-gray-900">Epic hierarchy</h3>
-              <p className="text-xs text-gray-400">Plan outcomes → stories → tasks & bugs</p>
+              <p className="text-xs text-gray-400">
+                Drag stories, tasks, and bugs onto another epic or story
+              </p>
             </div>
               <div>
                 {epics.length > 0 ? <HierarchyFlowLegend /> : null}
@@ -3601,11 +3955,12 @@ function BacklogView({
                     const epicStories = storiesUnderEpic(issues, epic.id);
                     const directChildren = directEpicChildren(issues, epic.id);
                     const hasTree = epicStories.length > 0 || directChildren.length > 0;
-                    const open = expandedEpics[epic.id] ?? hasTree;
+                    const open = expandedEpics[epic.id] ?? false;
                     const epicRef = hierarchyRefLabel("epic", epicIndex + 1);
                     return (
                       <div key={epic.id} className="border-b border-gray-100 last:border-0">
-                        <div
+                        <HierarchyDroppable
+                          issue={epic}
                           className="group flex items-center gap-2 px-3 py-3 hover:bg-primary/[0.03]"
                           style={{ borderLeft: `4px solid ${color}` }}
                         >
@@ -3649,15 +4004,17 @@ function BacklogView({
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        </div>
+                        </HierarchyDroppable>
                         {open ? (
-                          <div
+                          <HierarchyDroppable
+                            issue={epic}
+                            id={`tree-drop-zone-${epic.id}`}
                             className="relative bg-gray-50/40 pb-1 pt-1"
                             style={{ borderLeft: `3px solid ${color}55`, marginLeft: 26 }}
                           >
                             {!hasTree ? (
                               <p className="px-4 py-3 text-xs text-gray-400">
-                                No stories yet — add a story, then break it into tasks
+                                No stories yet — drop a story here, or add one below
                               </p>
                             ) : (
                               <div
@@ -3700,13 +4057,15 @@ function BacklogView({
                                         }
                                       />
                                       {storyOpen ? (
-                                        <div
+                                        <HierarchyDroppable
+                                          issue={story}
+                                          id={`tree-drop-zone-${story.id}`}
                                           className="relative ml-5 space-y-0.5 border-l-2 border-dashed pl-5"
                                           style={{ borderColor: `${color}28` }}
                                         >
                                           {tasks.length === 0 ? (
                                             <p className="py-2 text-[11px] text-gray-400">
-                                              No tasks under {storyRef} yet
+                                              Drop tasks here, or create under {storyRef}
                                             </p>
                                           ) : (
                                             tasks.map((task, taskIndex) => (
@@ -3736,7 +4095,7 @@ function BacklogView({
                                               })
                                             }
                                           />
-                                        </div>
+                                        </HierarchyDroppable>
                                       ) : null}
                                     </div>
                                   );
@@ -3768,7 +4127,7 @@ function BacklogView({
                                 })
                               }
                             />
-                          </div>
+                          </HierarchyDroppable>
                         ) : null}
                       </div>
                     );
@@ -3837,7 +4196,7 @@ function BacklogView({
             </Button>
           </div>
 
-          {openSprints.length === 0 ? (
+          {openSprints.length === 0 && completedSprints.length === 0 ? (
             <div
               data-tour="issues-sprint-section"
               className="rounded-xl border border-dashed border-gray-200 bg-gray-50/80 px-4 py-6 text-center text-sm text-gray-400"
@@ -3942,10 +4301,79 @@ function BacklogView({
               ) : null}
             </section>
           </SortableContext>
+
+          {completedSprints.length > 0 ? (
+            <section className="overflow-hidden rounded-xl border border-gray-200 bg-gray-50/70">
+              <button
+                type="button"
+                onClick={() => setShowCompletedSprints((open) => !open)}
+                className="flex w-full items-center gap-2 px-4 py-3 text-left"
+              >
+                {showCompletedSprints ? (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-gray-500" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 shrink-0 text-gray-500" />
+                )}
+                <span className="text-sm font-semibold text-gray-800">Completed sprints</span>
+                <span className="rounded-full bg-gray-200/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-gray-600">
+                  {completedSprints.length}
+                </span>
+                <span className="text-xs text-gray-400">previous sprints</span>
+              </button>
+              {showCompletedSprints ? (
+                <div className="space-y-3 px-3 pb-3">
+                  {completedSprints.map((sprint) => {
+                    const key = sectionKey(sprint.id);
+                    const list = issuesIn(sprint.id);
+                    const sprintCollapsed = collapsed[key] ?? true;
+                    return (
+                      <section
+                        key={sprint.id}
+                        className="overflow-hidden rounded-xl border border-gray-200 bg-white"
+                      >
+                        <SprintHeader
+                          sprint={sprint}
+                          projectId={projectId}
+                          issueCount={list.length}
+                          collapsed={sprintCollapsed}
+                          onToggle={() =>
+                            setCollapsed((c) => ({ ...c, [key]: !(c[key] ?? true) }))
+                          }
+                          onRefresh={onRefresh}
+                          displayConfig={getSectionDisplay(key)}
+                          onDisplayChange={(config) => setSectionDisplay(key, config)}
+                        />
+                        {!sprintCollapsed ? (
+                          <div>
+                            {list.length === 0 ? (
+                              <EmptyState>No issues remaining on this sprint</EmptyState>
+                            ) : (
+                              list.map((issue) => (
+                                <SortableIssueRow
+                                  key={issue.id}
+                                  issue={issue}
+                                  onOpen={onOpen}
+                                  epic={resolveEpic(issue, byId)}
+                                  story={resolveStory(issue, byId)}
+                                  onDelete={setDeleteTarget}
+                                  display={getSectionDisplay(key)}
+                                  readOnly
+                                />
+                              ))
+                            )}
+                          </div>
+                        ) : null}
+                      </section>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           </>
           )}
         </div>
-        <DragOverlay>
+        <DragOverlay dropAnimation={null}>
           {activeIssue ? (
             <div className="rounded border border-primary/30 bg-white px-3 py-2 text-sm shadow-lg">
               <div className="flex items-center gap-2">
@@ -3994,33 +4422,36 @@ function BoardCard({
   onOpen,
   epic,
   story,
+  isActive,
 }: {
   issue: Issue;
   onOpen: (id: number) => void;
   epic?: Issue | null;
   story?: Issue | null;
+  isActive: boolean;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, setNodeRef, isDragging } = useSortable({
     id: `issue-${issue.id}`,
     data: { issue },
+    animateLayoutChanges: neverAnimateLayout,
+    transition: null,
   });
   const typeMeta = TYPE_META.find((t) => t.type === issue.type);
   const status = statusMeta(issue.status);
+  const dragging = isActive || isDragging;
 
   return (
     <div
       ref={setNodeRef}
       style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
         borderLeftWidth: 3,
         borderLeftColor:
           issue.type === "bug" ? "#F43F5E" : issue.epic_color || "#0EA5E9",
+        visibility: dragging ? "hidden" : "visible",
       }}
       className={cn(
-        "cursor-grab rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition hover:border-primary/30 hover:shadow-md active:cursor-grabbing",
-        isDragging && "opacity-40 ring-2 ring-primary/20",
-        issue.status === "blocked" && "bg-rose-50/30",
+        "shrink-0 cursor-grab overflow-hidden rounded-lg border border-gray-200 bg-white p-3 shadow-sm transition-[border-color,box-shadow] hover:border-gray-300 hover:shadow-md active:cursor-grabbing",
+        issue.status === "blocked" && !dragging && "bg-rose-50/30",
       )}
       onClick={() => onOpen(issue.id)}
       {...attributes}
@@ -4042,7 +4473,7 @@ function BoardCard({
       </div>
       <p className="line-clamp-2 text-sm font-medium leading-snug text-gray-900">{issue.title}</p>
       {(story || epic) && issue.type !== "epic" ? (
-        <div className="mt-2">
+        <div className="mt-2 min-w-0">
           <IssueContextBadges issue={issue} epic={epic} story={story} onOpen={onOpen} />
         </div>
       ) : null}
@@ -4081,6 +4512,20 @@ function BoardCard({
   );
 }
 
+function BoardCardOverlay({ issue }: { issue: Issue }) {
+  return (
+    <div
+      className="w-[min(16rem,calc(100vw-2rem))] cursor-grabbing overflow-hidden rounded-lg border border-gray-200 bg-white p-3 shadow-xl"
+      style={{
+        borderLeftWidth: 3,
+        borderLeftColor: issue.type === "bug" ? "#F43F5E" : issue.epic_color || "#0EA5E9",
+      }}
+    >
+      <p className="line-clamp-2 text-sm font-medium leading-snug text-gray-900">{issue.title}</p>
+    </div>
+  );
+}
+
 function BoardViewFixed({
   projectId,
   issues,
@@ -4096,6 +4541,7 @@ function BoardViewFixed({
   onOpen: (id: number) => void;
   onRefresh: () => void;
 }) {
+  const queryClient = useQueryClient();
   const byId = useMemo(() => new Map(issues.map((i) => [i.id, i])), [issues]);
   const activeSprint = sprints.find((s) => s.status === "active");
   const [sprintId, setSprintId] = useState<number | "backlog" | null>(null);
@@ -4106,7 +4552,11 @@ function BoardViewFixed({
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const resolvedSprintId =
-    sprintId === "backlog" ? null : (sprintId ?? activeSprint?.id ?? sprints[0]?.id ?? null);
+    sprintId === "backlog"
+      ? null
+      : sprintId != null
+        ? sprintId
+        : (activeSprint?.id ?? null);
 
   const boardQuery = useQuery({
     queryKey: ["project-board", projectId, resolvedSprintId],
@@ -4138,17 +4588,17 @@ function BoardViewFixed({
     }));
   }, [boardQuery.data, search, typeFilter, assigneeFilter, priorityFilter]);
 
-  const sortableBoardIds = useMemo(
-    () => columns.flatMap((col) => col.issues.map((issue) => `issue-${issue.id}`)),
-    [columns],
-  );
-
   async function handleDragEnd(event: DragEndEvent) {
-    setActiveId(null);
     const { active, over } = event;
-    if (!over || active.id === over.id) return;
+    if (!over || active.id === over.id) {
+      setActiveId(null);
+      return;
+    }
     const activeIssue = (active.data.current as { issue?: Issue } | undefined)?.issue;
-    if (!activeIssue) return;
+    if (!activeIssue) {
+      setActiveId(null);
+      return;
+    }
 
     const overId = String(over.id);
     let status: IssueStatus = activeIssue.status;
@@ -4157,10 +4607,16 @@ function BoardViewFixed({
 
     if (overId.startsWith("col-")) {
       status = overId.replace("col-", "") as IssueStatus;
-      if (status === activeIssue.status) return;
+      if (status === activeIssue.status) {
+        setActiveId(null);
+        return;
+      }
     } else if (overId.startsWith("issue-")) {
       const overIssue = columns.flatMap((c) => c.issues).find((i) => `issue-${i.id}` === overId);
-      if (!overIssue) return;
+      if (!overIssue) {
+        setActiveId(null);
+        return;
+      }
       status = overIssue.status;
       const list = columns.find((c) => c.status === status)?.issues ?? [];
       const oldIndex = list.findIndex((i) => i.id === activeIssue.id);
@@ -4178,12 +4634,25 @@ function BoardViewFixed({
         afterId = overIssue.id;
       }
     } else {
+      setActiveId(null);
       return;
     }
 
     const unchanged =
       status === activeIssue.status && beforeId == null && afterId == null;
-    if (unchanged) return;
+    if (unchanged) {
+      setActiveId(null);
+      return;
+    }
+
+    flushSync(() => {
+      queryClient.setQueryData<BoardRead>(
+        ["project-board", projectId, resolvedSprintId],
+        (current) =>
+          current ? applyBoardMove(current, activeIssue, status, beforeId, afterId) : current,
+      );
+      setActiveId(null);
+    });
 
     try {
       await api.patch(`/projects/${projectId}/issues/${activeIssue.id}/rank`, {
@@ -4195,8 +4664,8 @@ function BoardViewFixed({
       });
       toast.success(`Moved to ${statusMeta(status).label}`);
       onRefresh();
-      boardQuery.refetch();
     } catch (error) {
+      boardQuery.refetch();
       toast.error(error instanceof Error ? error.message : "Move failed");
     }
   }
@@ -4206,8 +4675,8 @@ function BoardViewFixed({
     : null;
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 shadow-sm">
+    <div className="kanban-board">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 shadow-sm">
         <select
           value={resolvedSprintId == null ? "backlog" : String(resolvedSprintId)}
           onChange={(e) => {
@@ -4217,12 +4686,29 @@ function BoardViewFixed({
           className="rounded-md border border-gray-200 px-2.5 py-1.5 text-sm"
         >
           <option value="backlog">Backlog board</option>
-          {sprints.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-              {s.status === "active" ? " (active)" : ""}
-            </option>
-          ))}
+          {sprints.filter((s) => s.status !== "completed").length > 0 ? (
+            <optgroup label="Sprints">
+              {sprints
+                .filter((s) => s.status !== "completed")
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                    {s.status === "active" ? " (active)" : ""}
+                  </option>
+                ))}
+            </optgroup>
+          ) : null}
+          {sprints.some((s) => s.status === "completed") ? (
+            <optgroup label="Completed sprints">
+              {sprints
+                .filter((s) => s.status === "completed")
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+            </optgroup>
+          ) : null}
         </select>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
@@ -4289,62 +4775,63 @@ function BoardViewFixed({
         collisionDetection={boardCollisionDetection}
         onDragStart={(e) => setActiveId(String(e.active.id))}
         onDragEnd={handleDragEnd}
+        onDragCancel={() => setActiveId(null)}
       >
-        <div className="overflow-x-auto pb-2">
-        <SortableContext items={sortableBoardIds} strategy={verticalListSortingStrategy}>
-        <div className="grid min-w-[1080px] gap-3 md:grid-cols-3 2xl:grid-cols-6">
+        <div className="kanban-board-lanes">
           {BOARD_COLUMNS.map((col) => {
             const list = columns.find((c) => c.status === col.status)?.issues ?? [];
             return (
               <div
                 key={col.status}
-                className="flex min-h-[320px] min-w-[170px] flex-col rounded-xl border border-gray-200 bg-gray-50/80"
+                className="kanban-lane rounded-xl border border-gray-200 bg-gray-50/80"
               >
                 <div
                   className={cn(
-                    "flex items-center justify-between border-t-4 bg-white/90 px-3 py-2.5",
+                    "flex shrink-0 items-center justify-between border-t-4 bg-white px-3 py-2.5",
                     BOARD_COLUMN_ACCENT[col.status],
                   )}
                 >
                   <span className={cn("rounded px-2 py-0.5 text-xs font-semibold", col.className)}>
                     {col.label}
                   </span>
-                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-500">
+                  <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-500">
                     {list.length}
                   </span>
                 </div>
                 <BoardColumnDropZone
                   status={col.status}
-                  className="flex min-h-[240px] flex-1 flex-col gap-2 px-2 py-2"
+                  className="kanban-col-scroll px-2 py-2"
                 >
-                  {list.length === 0 ? (
-                    <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-gray-200 bg-white/60 px-3 py-8 text-center text-xs text-gray-400">
-                      Drop here
-                    </div>
-                  ) : (
-                    list.map((issue) => (
-                      <BoardCard
-                        key={issue.id}
-                        issue={issue}
-                        onOpen={onOpen}
-                        epic={resolveEpic(issue, byId)}
-                        story={resolveStory(issue, byId)}
-                      />
-                    ))
-                  )}
+                  <SortableContext
+                    items={list.map((issue) => `issue-${issue.id}`)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    {list.length === 0 ? (
+                      <div className="flex h-full min-h-[7rem] items-center justify-center rounded-lg border border-dashed border-gray-200 bg-white/60 px-3 text-center text-xs text-gray-400">
+                        Drop here
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2 pb-1">
+                        {list.map((issue) => (
+                          <BoardCard
+                            key={issue.id}
+                            issue={issue}
+                            onOpen={onOpen}
+                            epic={resolveEpic(issue, byId)}
+                            story={resolveStory(issue, byId)}
+                            isActive={activeId === `issue-${issue.id}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </SortableContext>
                 </BoardColumnDropZone>
               </div>
             );
           })}
         </div>
-        </SortableContext>
-        </div>
-        <DragOverlay>
-          {activeIssue ? (
-            <div className="rounded-lg border border-primary/30 bg-white p-2.5 text-sm shadow-lg">
-              {activeIssue.title}
-            </div>
-          ) : null}
+        <DragOverlay dropAnimation={null}>
+          {activeIssue ? <BoardCardOverlay issue={activeIssue} /> : null}
         </DragOverlay>
       </DndContext>
     </div>
@@ -4354,9 +4841,11 @@ function BoardViewFixed({
 export function ProjectIssuesPanel({
   projectId,
   members = [],
+  openIssueId = null,
 }: {
   projectId: number;
   members?: ProjectMember[];
+  openIssueId?: number | null;
 }) {
   const { user } = useAuth();
   const [view, setView] = useState<"backlog" | "board" | "timeline">("backlog");
@@ -4377,14 +4866,20 @@ export function ProjectIssuesPanel({
   });
 
   function refresh() {
-    queryClient.invalidateQueries({ queryKey: ["project-issues", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["project-sprints", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["project-board", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["project-timeline", projectId] });
+    void queryClient.refetchQueries({ queryKey: ["project-issues", projectId] });
+    void queryClient.invalidateQueries({ queryKey: ["project-sprints", projectId] });
+    void queryClient.invalidateQueries({ queryKey: ["project-board", projectId] });
+    void queryClient.invalidateQueries({ queryKey: ["project-timeline", projectId] });
     if (selectedId != null) {
-      queryClient.invalidateQueries({ queryKey: ["issue", projectId, selectedId] });
+      void queryClient.invalidateQueries({ queryKey: ["issue", projectId, selectedId] });
     }
   }
+
+  useEffect(() => {
+    if (openIssueId == null) return;
+    setView("backlog");
+    setSelectedId(openIssueId);
+  }, [openIssueId]);
 
   // Auto-start walkthrough once per user (DB flag). Wait until server has populated the field.
   useEffect(() => {
@@ -4463,7 +4958,13 @@ export function ProjectIssuesPanel({
   };
 
   return (
-    <div className={cn(view === "timeline" ? "flex min-h-[calc(100vh-15rem)] flex-col gap-4" : "space-y-4")}>
+    <div className={cn(
+      view === "timeline"
+        ? "flex min-h-0 flex-1 flex-col gap-4"
+        : view === "board"
+          ? "flex min-h-[28rem] flex-1 flex-col gap-4 overflow-hidden"
+          : "space-y-4",
+    )}>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
         <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
           {views.map((item) => {

@@ -21,12 +21,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
 import { BrandWordmark } from "./components/brand-mark";
-import {
-  UserAvatar,
-  presenceMeta,
-  useAuthenticatedImage,
-} from "./components/ui/avatar";
-import { AuthProvider, useAuth } from "./store/auth";
+import { UserAvatar } from "./components/ui/avatar";
+import { presenceMeta } from "./components/ui/presence";
+import { useAuthenticatedImage } from "./components/ui/use-authenticated-image";
+import { AuthProvider } from "./store/auth-provider";
+import { useAuth } from "./store/use-auth";
 import { cn } from "./lib/utils";
 import {
   AdminProjectsPage,
@@ -412,9 +411,10 @@ function AppLayout() {
     window.localStorage.setItem("theme", dark ? "dark" : "light");
   }, [dark]);
 
-  const isProjectWorkspace = /^\/projects\/[^/]+\/?$/.test(pathname);
+  const isProjectWorkspace = /^\/projects\/\d+/.test(pathname);
   const isProjectsList = pathname === "/projects" || pathname === "/projects/";
   const isProjectsSurface = isProjectWorkspace || isProjectsList;
+  const pageKey = pathname.match(/^\/projects\/(\d+)/)?.[0] ?? pathname;
 
   return (
     <div
@@ -482,7 +482,7 @@ function AppLayout() {
       >
         <AnimatePresence mode="wait">
           <motion.div
-            key={pathname}
+            key={pageKey}
             initial={reduceMotion ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={reduceMotion ? {} : { opacity: 0, y: -4 }}
@@ -493,6 +493,8 @@ function AppLayout() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/projects" element={<ProjectsPage />} />
               <Route path="/projects/:id" element={<ProjectDetailPage />} />
+              <Route path="/projects/:id/releases" element={<ProjectDetailPage />} />
+              <Route path="/projects/:id/releases/:releaseId" element={<ProjectDetailPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/reports/new" element={<NewReportPage />} />
               <Route path="/tickets" element={<TicketsPage />} />

@@ -20,13 +20,8 @@ import { toast } from "sonner";
 import { Link } from "react-router-dom";
 
 import { Badge } from "./ui/badge";
-import {
-  TICKET_ISSUE_TYPES,
-  TicketDetailPanel,
-  issueTypeLabelFromValue,
-  type MaintenanceTicket,
-  type TicketIssueType,
-} from "./ticket-detail-panel";
+import { TicketDetailPanel, type MaintenanceTicket } from "./ticket-detail-panel";
+import { TICKET_ISSUE_TYPES, issueTypeLabelFromValue, type TicketIssueType } from "./ticket-issue-types";
 import {
   Table,
   TableBody,
@@ -79,10 +74,10 @@ function ticketStatusVariant(status: MaintenanceTicket["status"]) {
 }
 
 const inputClass =
-  "h-10 w-full rounded-lg border border-gray-200 bg-white pl-10 pr-3 text-sm text-gray-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20";
+  "h-10 w-full rounded-lg border border-gray-200 bg-white pl-10 pr-3 text-sm text-gray-900 outline-none transition hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200";
 
 const textareaClass =
-  "w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 pl-10 text-sm text-gray-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20";
+  "w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 pl-10 text-sm text-gray-900 outline-none transition hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200";
 
 function FieldLabel({
   icon: Icon,

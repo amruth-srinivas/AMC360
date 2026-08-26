@@ -20,28 +20,11 @@ import { ChatAttachmentPreview, isInlineAttachmentPreview } from "./chat-attachm
 import { ConversationReplyBox } from "./conversation-reply-box";
 import { FormatChatMessage } from "./format-chat-message";
 import { FormattedTextarea } from "./formatted-textarea";
+import { issueTypeLabelFromValue, type TicketIssueType } from "./ticket-issue-types";
 import { Button } from "./ui/button";
 import { api } from "../lib/api";
-import { useAuth } from "../store/auth";
+import { useAuth } from "../store/use-auth";
 import { cn } from "@/utils/cn";
-
-export const TICKET_ISSUE_TYPES = [
-  { value: "application_crash", label: "Application crashes" },
-  { value: "service_interruption", label: "Service interruptions" },
-  { value: "el_image_retrieval_failure", label: "EL image retrieval failures" },
-  { value: "slow_image_loading", label: "Slow image loading" },
-  { value: "database_issue", label: "Database issues" },
-  { value: "integration_issue", label: "Integration issues" },
-  { value: "access_functional_issue", label: "Access and functional issues" },
-  { value: "authentication_authorization_issue", label: "Authentication and Authorization issues" },
-  { value: "ui_functionality_error", label: "UI functionality errors" },
-  { value: "data_corruption", label: "Data corruption" },
-  { value: "db_indexing_problem", label: "DB indexing problems" },
-  { value: "file_storage_issue", label: "File Storage issues" },
-  { value: "network_related_issue", label: "Network related issues" },
-] as const;
-
-export type TicketIssueType = (typeof TICKET_ISSUE_TYPES)[number]["value"];
 
 export type MaintenanceTicket = {
   id: number;
@@ -117,8 +100,7 @@ function formatDateTime(value?: string | null) {
 }
 
 function issueTypeLabel(value?: string | null) {
-  const match = TICKET_ISSUE_TYPES.find((item) => item.value === value);
-  return match?.label ?? formatLabel(value ?? "other");
+  return issueTypeLabelFromValue(value);
 }
 
 function priorityStyles(priority: MaintenanceTicket["priority"]) {
@@ -430,7 +412,7 @@ export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
                 statusMutation.mutate(event.target.value as MaintenanceTicket["status"])
               }
               className={cn(
-                "h-9 min-w-[9.5rem] appearance-none rounded-lg border border-sky-100 bg-white pl-3 pr-8 text-sm font-medium leading-normal text-gray-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-60",
+                "h-9 min-w-[9.5rem] appearance-none rounded-lg border border-sky-100 bg-white pl-3 pr-8 text-sm font-medium leading-normal text-gray-800 outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200 disabled:opacity-60",
                 statusStyles(ticket.status),
               )}
             >
@@ -542,7 +524,7 @@ export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
               value={statusComment}
               onChange={(event) => setStatusComment(event.target.value)}
               placeholder="Add a note when changing status (optional)…"
-              className="w-full resize-y rounded-lg border border-amber-100 bg-white px-3 py-2.5 text-sm text-gray-800 outline-none placeholder:text-gray-400 focus:border-primary focus:ring-2 focus:ring-primary/15"
+              className="w-full resize-y rounded-lg border border-amber-100 bg-white px-3 py-2.5 text-sm text-gray-800 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
             />
             <p className="mt-1.5 text-[11px] text-amber-800/50">
               Used when you update status from the header dropdown.
@@ -838,8 +820,4 @@ export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
       </div>
     </div>
   );
-}
-
-export function issueTypeLabelFromValue(value?: string | null) {
-  return issueTypeLabel(value);
 }

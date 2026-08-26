@@ -1,8 +1,6 @@
-import { useEffect, useState } from "react";
-
-import { api } from "../../lib/api";
 import { cn } from "../../lib/utils";
-import type { PresenceStatus } from "../../store/auth";
+import type { PresenceStatus } from "../../store/auth-types";
+import { getInitials, presenceMeta } from "./presence";
 
 const AVATAR_PALETTE = [
   "bg-primary text-white",
@@ -12,104 +10,12 @@ const AVATAR_PALETTE = [
   "bg-info text-white",
 ] as const;
 
-export const PRESENCE_OPTIONS: Array<{
-  value: PresenceStatus;
-  label: string;
-  description: string;
-  dotClass: string;
-}> = [
-  {
-    value: "available",
-    label: "Available",
-    description: "Ready to chat",
-    dotClass: "bg-emerald-500",
-  },
-  {
-    value: "busy",
-    label: "Busy",
-    description: "Do not interrupt unless urgent",
-    dotClass: "bg-rose-500",
-  },
-  {
-    value: "do_not_disturb",
-    label: "Do not disturb",
-    description: "Notifications muted",
-    dotClass: "bg-rose-700",
-  },
-  {
-    value: "be_right_back",
-    label: "Be right back",
-    description: "Stepping away briefly",
-    dotClass: "bg-amber-400",
-  },
-  {
-    value: "away",
-    label: "Away",
-    description: "Not at desk",
-    dotClass: "bg-amber-500",
-  },
-  {
-    value: "offline",
-    label: "Appear offline",
-    description: "Hide availability",
-    dotClass: "bg-gray-400",
-  },
-];
-
 function hashName(name: string) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) {
     hash = name.charCodeAt(i) + ((hash << 5) - hash);
   }
   return Math.abs(hash);
-}
-
-export function getInitials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-  }
-  return parts[0]?.charAt(0).toUpperCase() ?? "?";
-}
-
-export function presenceMeta(status?: PresenceStatus | null) {
-  return PRESENCE_OPTIONS.find((item) => item.value === status) ?? PRESENCE_OPTIONS[0];
-}
-
-export function useAuthenticatedImage(
-  enabled: boolean,
-  path: string,
-  version = 0,
-): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!enabled) {
-      setUrl(null);
-      return;
-    }
-
-    let objectUrl: string | null = null;
-    let cancelled = false;
-
-    void (async () => {
-      try {
-        const blob = await api.getBlob(path);
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
-      } catch {
-        if (!cancelled) setUrl(null);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [enabled, path, version]);
-
-  return url;
 }
 
 export function UserAvatar({

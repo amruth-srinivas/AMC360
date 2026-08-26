@@ -27,7 +27,7 @@ import {
   PptxPreviewPane,
 } from "./pptx-preview-pane";
 import { api } from "../lib/api";
-import { useAuth } from "../store/auth";
+import { useAuth } from "../store/use-auth";
 
 export type FinalReport = {
   id: string;
@@ -702,56 +702,55 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                 />
               </FormField>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <FormField label="Event type">
-                  <Select
-                    value={form.event_type_id ? String(form.event_type_id) : ""}
-                    onChange={(event) => {
-                      const id = Number(event.target.value);
-                      if (Number.isFinite(id) && id > 0) applyEventType(id);
-                    }}
-                  >
-                    {eventTypes.length === 0 ? (
-                      <option value="">Configure types first</option>
-                    ) : null}
-                    {eventTypes.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                        {item.frequency_interval && item.frequency_unit
-                          ? ` · ${formatFrequency(item.frequency_interval, item.frequency_unit)}`
-                          : ""}
-                      </option>
-                    ))}
-                  </Select>
-                  {form.event_type_id ? (
-                    <p className="mt-1 text-[11px] text-gray-400">
-                      Frequency:{" "}
-                      {formatFrequency(
-                        eventTypes.find((item) => item.id === form.event_type_id)?.frequency_interval,
-                        eventTypes.find((item) => item.id === form.event_type_id)?.frequency_unit,
-                      )}
-                    </p>
-                  ) : null}
-                </FormField>
-                <FormField label="Status">
-                  <Select
-                    value={form.status}
-                    onChange={(event) => {
-                      const next = event.target.value;
-                      if (next === "done" && !milestonesComplete(form.milestones)) {
-                        toast.error("Complete all milestones before marking Done");
-                        return;
-                      }
-                      setForm((current) => ({ ...current, status: next }));
-                    }}
-                  >
-                    {EVENT_STATUSES.map((item) => (
-                      <option key={item.value} value={item.value}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
+              <div>
+                <div className="grid grid-cols-2 items-start gap-3">
+                  <FormField label="Event type" className="min-w-0">
+                    <Select
+                      value={form.event_type_id ? String(form.event_type_id) : ""}
+                      onChange={(event) => {
+                        const id = Number(event.target.value);
+                        if (Number.isFinite(id) && id > 0) applyEventType(id);
+                      }}
+                    >
+                      {eventTypes.length === 0 ? (
+                        <option value="">Configure types first</option>
+                      ) : null}
+                      {eventTypes.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                  <FormField label="Status" className="min-w-0">
+                    <Select
+                      value={form.status}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        if (next === "done" && !milestonesComplete(form.milestones)) {
+                          toast.error("Complete all milestones before marking Done");
+                          return;
+                        }
+                        setForm((current) => ({ ...current, status: next }));
+                      }}
+                    >
+                      {EVENT_STATUSES.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </div>
+                {form.event_type_id ? (
+                  <p className="mt-1.5 text-[11px] text-gray-400">
+                    Frequency:{" "}
+                    {formatFrequency(
+                      eventTypes.find((item) => item.id === form.event_type_id)?.frequency_interval,
+                      eventTypes.find((item) => item.id === form.event_type_id)?.frequency_unit,
+                    )}
+                  </p>
+                ) : null}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
@@ -769,7 +768,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                             : current.end_at,
                       }))
                     }
-                    className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/20"
+                    className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-4 focus:ring-gray-200"
                   />
                 </FormField>
                 <FormField label="End">
@@ -780,7 +779,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                     onChange={(event) =>
                       setForm((current) => ({ ...current, end_at: event.target.value }))
                     }
-                    className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm outline-none focus:border-primary focus:ring-4 focus:ring-primary/20"
+                    className="w-full rounded-md border border-gray-200 px-3 py-2 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-4 focus:ring-gray-200"
                   />
                 </FormField>
               </div>
@@ -1100,7 +1099,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                       setTypeDraft((current) => ({ ...current, name: event.target.value }))
                     }
                     placeholder={editingTypeId ? "Edit type name" : "New type name"}
-                    className="h-9 min-w-0 flex-1 rounded-md border border-gray-200 bg-white px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    className="h-9 min-w-0 flex-1 rounded-md border border-gray-200 bg-white px-3 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                   />
                   {editingTypeId ? (
                     <button
@@ -1168,7 +1167,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                             frequency_interval: Math.max(1, Number(event.target.value) || 1),
                           }))
                         }
-                        className="h-8 w-[4.25rem] rounded-md border border-gray-200 px-2.5 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                        className="h-8 w-[4.25rem] rounded-md border border-gray-200 px-2.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                       />
                       <select
                         value={typeDraft.frequency_unit}
@@ -1178,7 +1177,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                             frequency_unit: event.target.value as TypeDraft["frequency_unit"],
                           }))
                         }
-                        className="h-8 min-w-[7.5rem] appearance-none rounded-md border border-gray-200 bg-white bg-[length:12px] bg-[right_0.6rem_center] bg-no-repeat px-2.5 pr-8 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                        className="h-8 min-w-[7.5rem] appearance-none rounded-md border border-gray-200 bg-white bg-[length:12px] bg-[right_0.6rem_center] bg-no-repeat px-2.5 pr-8 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                         style={{
                           backgroundImage:
                             "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236b7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'/%3E%3C/svg%3E\")",

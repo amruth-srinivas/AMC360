@@ -9,11 +9,13 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -193,6 +195,13 @@ class IssuePriority(StrEnum):
     P3 = "P3"
 
 
+class ReleaseStatus(StrEnum):
+    PLANNED = "planned"
+    IN_PROGRESS = "in_progress"
+    RELEASED = "released"
+    ARCHIVED = "archived"
+
+
 class BugSeverity(StrEnum):
     CRITICAL = "critical"
     HIGH = "high"
@@ -325,11 +334,30 @@ class ProjectReportType(Base):
 
     __tablename__ = "project_report_types"
     __table_args__ = (
-        UniqueConstraint("project_id", "name", name="uq_project_report_type_name"),
+        Index(
+            "uq_project_report_type_root_name",
+            "project_id",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NULL"),
+        ),
+        Index(
+            "uq_project_report_type_child_name",
+            "project_id",
+            "parent_id",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id"), nullable=False)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("project_report_types.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     frequency_interval: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -617,6 +645,42 @@ class Sprint(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class Release(Base):
+    __tablename__ = "releases"
+    __table_args__ = (UniqueConstraint("project_id", "version", name="uq_releases_project_version"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    version: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[ReleaseStatus] = mapped_column(
+        enum_column(ReleaseStatus), default=ReleaseStatus.PLANNED, nullable=False
+    )
+    target_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    release_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_history: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ReleaseEpic(Base):
+    __tablename__ = "release_epics"
+    __table_args__ = (UniqueConstraint("release_id", "epic_id", name="uq_release_epic"),)
+
+    release_id: Mapped[int] = mapped_column(
+        ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True
+    )
+    epic_id: Mapped[int] = mapped_column(
+        ForeignKey("issues.id", ondelete="CASCADE"), primary_key=True
     )
 
 
