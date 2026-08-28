@@ -8,6 +8,7 @@ from app.models.entities import (
     BackupStatus,
     BugSeverity,
     CalendarEventStatus,
+    DevelopmentActivityType,
     DrillOutcome,
     IssuePriority,
     IssueStatus,
@@ -888,6 +889,112 @@ class ReleasePublishRequest(BaseModel):
     generate_notes_doc: bool = True
 
 
+class GitHubRepositoryRead(ORMModel):
+    id: int
+    github_repo_id: int
+    installation_id: int
+    owner_login: str
+    name: str
+    full_name: str
+    private: bool
+    html_url: str
+    default_branch: str | None = None
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class GitHubInstallationRead(ORMModel):
+    id: int
+    github_installation_id: int
+    account_login: str
+    account_id: int
+    account_type: str
+    repository_selection: str
+    html_url: str | None = None
+    synced_at: datetime | None = None
+    repository_count: int = 0
+    repositories: list[GitHubRepositoryRead] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+class GitHubStatusRead(BaseModel):
+    configured: bool
+    app_id: str | None = None
+    installation_count: int = 0
+    repository_count: int = 0
+    last_synced_at: datetime | None = None
+    message: str | None = None
+
+
+class GitHubRepositoryEnableUpdate(BaseModel):
+    enabled: bool
+
+
+class GitHubBranchRead(BaseModel):
+    name: str
+    sha: str | None = None
+    protected: bool = False
+    is_default: bool = False
+
+
+class GitHubBranchListRead(BaseModel):
+    items: list[GitHubBranchRead]
+    default_branch: str | None = None
+
+
+class GitHubCommitRead(BaseModel):
+    sha: str
+    title: str
+    message: str
+    author_name: str | None = None
+    author_email: str | None = None
+    author_login: str | None = None
+    occurred_at: datetime | None = None
+    html_url: str | None = None
+    repository_id: int
+    repository_full_name: str
+    ref: str | None = None
+
+
+class GitHubCommitListRead(BaseModel):
+    items: list[GitHubCommitRead]
+    page: int
+    per_page: int
+    has_more: bool
+    ref: str | None = None
+
+
+class DevelopmentActivityRead(ORMModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    id: int
+    issue_id: int
+    type: DevelopmentActivityType
+    github_repository_id: int | None = None
+    repository_full_name: str | None = None
+    repository_html_url: str | None = None
+    external_id: str
+    title: str
+    description: str | None = None
+    author_name: str | None = None
+    author_email: str | None = None
+    author_login: str | None = None
+    url: str | None = None
+    occurred_at: datetime | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="extra_metadata")
+    linked_by: int
+    created_at: datetime
+
+
+class DevelopmentActivityLinkRequest(BaseModel):
+    repository_id: int
+    shas: list[str] = Field(..., min_length=1)
+    ref: str | None = None
+
+
 TokenResponse.model_rebuild()
 IssueRead.model_rebuild()
 TimelineIssueRead.model_rebuild()
+DevelopmentActivityRead.model_rebuild()

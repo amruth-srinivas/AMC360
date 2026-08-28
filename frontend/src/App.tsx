@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ClipboardList,
   FolderKanban,
+  Github,
   LayoutDashboard,
   LogOut,
   Moon,
@@ -20,6 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
+import { GitHubIntegrationsPage } from "./components/github-integrations-page";
 import { BrandWordmark } from "./components/brand-mark";
 import { UserAvatar } from "./components/ui/avatar";
 import { presenceMeta } from "./components/ui/presence";
@@ -53,11 +55,20 @@ const adminItems = [
   { to: "/admin/users", label: "Users", icon: Users },
   { to: "/admin/projects", label: "Projects", icon: FolderKanban },
   { to: "/admin/templates", label: "Templates", icon: ClipboardList },
+  { to: "/admin/integrations", label: "Integrations", icon: Github },
 ];
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuth();
   return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
+}
+
+function IntegrationRoute({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (user?.role !== "admin" && user?.role !== "team_lead") {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <>{children}</>;
 }
 
 function NavLink({ to, label, active }: { to: string; label: string; active: boolean }) {
@@ -445,6 +456,13 @@ function AppLayout() {
               )}
             </nav>
             {user?.role === "admin" ? <AdminMenu items={adminItems} pathname={pathname} /> : null}
+            {user?.role === "team_lead" ? (
+              <NavLink
+                to="/admin/integrations"
+                label="Integrations"
+                active={pathname.startsWith("/admin/integrations")}
+              />
+            ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -504,6 +522,14 @@ function AppLayout() {
               <Route path="/admin/users" element={<AdminUsersPage />} />
               <Route path="/admin/projects" element={<AdminProjectsPage />} />
               <Route path="/admin/templates" element={<AdminTemplatesPage />} />
+              <Route
+                path="/admin/integrations"
+                element={
+                  <IntegrationRoute>
+                    <GitHubIntegrationsPage />
+                  </IntegrationRoute>
+                }
+              />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </motion.div>

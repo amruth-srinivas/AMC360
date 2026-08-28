@@ -3,6 +3,7 @@ from enum import StrEnum
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -200,6 +201,10 @@ class ReleaseStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     RELEASED = "released"
     ARCHIVED = "archived"
+
+
+class DevelopmentActivityType(StrEnum):
+    COMMIT = "commit"
 
 
 class BugSeverity(StrEnum):
@@ -763,3 +768,75 @@ class IssueComment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class GitHubInstallation(Base):
+    __tablename__ = "github_installations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    github_installation_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False, index=True)
+    account_login: Mapped[str] = mapped_column(String(255), nullable=False)
+    account_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    account_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    repository_selection: Mapped[str] = mapped_column(String(32), nullable=False, default="selected")
+    html_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class GitHubRepository(Base):
+    __tablename__ = "github_repositories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    github_repo_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False, index=True)
+    installation_id: Mapped[int] = mapped_column(
+        ForeignKey("github_installations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    owner_login: Mapped[str] = mapped_column(String(255), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(512), nullable=False)
+    private: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    html_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    default_branch: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class DevelopmentActivity(Base):
+    __tablename__ = "development_activities"
+    __table_args__ = (
+        UniqueConstraint("issue_id", "type", "external_id", name="uq_dev_activity_issue_type_external"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=False, index=True)
+    type: Mapped[DevelopmentActivityType] = mapped_column(
+        enum_column(DevelopmentActivityType), nullable=False
+    )
+    github_repository_id: Mapped[int | None] = mapped_column(
+        ForeignKey("github_repositories.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    external_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    author_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    author_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    author_login: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    extra_metadata: Mapped[dict] = mapped_column("metadata", JSON, default=dict, nullable=False)
+    linked_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+

@@ -3,11 +3,13 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import assert_project_access, get_current_user
+from app.api.deps import assert_can_manage_github, assert_project_access, get_current_user
 from app.core.db import get_db
 from app.models.entities import IssueStatus, IssueType, Project, User
 from app.schemas.common import (
     BoardRead,
+    DevelopmentActivityLinkRequest,
+    DevelopmentActivityRead,
     IssueCommentCreate,
     IssueCommentRead,
     IssueCreate,
@@ -18,6 +20,7 @@ from app.schemas.common import (
     TimelineRead,
 )
 from app.services.crud import get_required
+from app.services.development_activities import link_commits, list_activities, unlink_activity
 from app.services.issues import (
     add_issue_comment,
     board_for_sprint,
@@ -176,3 +179,51 @@ async def post_comment(
         body=comment.body,
         created_at=comment.created_at,
     )
+
+
+@router.get("/{issue_id}/development-activities", response_model=list[DevelopmentActivityRead])
+async def get_development_activities(
+    project_id: int,
+    issue_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[DevelopmentActivityRead]:
+    await assert_project_access(project_id, current_user, db)
+    issue = await get_issue_for_project(db, project_id, issue_id)
+    return await list_activities(db, issue)
+
+
+@router.post("/{issue_id}/development-activities", response_model=list[DevelopmentActivityRead])
+async def post_development_activities(
+    project_id: int,
+    issue_id: int,
+    payload: DevelopmentActivityLinkRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[DevelopmentActivityRead]:
+    await assert_project_access(project_id, current_user, db)
+    assert_can_manage_github(current_user)
+    issue = await get_issue_for_project(db, project_id, issue_id)
+    return await link_commits(
+        db,
+        issue,
+        repository_id=payload.repository_id,
+        shas=payload.shas,
+        linked_by=current_user.id,
+        ref=payload.ref,
+    )
+
+
+@router.delete("/{issue_id}/development-activities/{activity_id}", response_model=MessageResponse)
+async def delete_development_activity(
+    project_id: int,
+    issue_id: int,
+    activity_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    await assert_project_access(project_id, current_user, db)
+    assert_can_manage_github(current_user)
+    issue = await get_issue_for_project(db, project_id, issue_id)
+    await unlink_activity(db, issue, activity_id)
+    return MessageResponse(message="Development activity unlinked")

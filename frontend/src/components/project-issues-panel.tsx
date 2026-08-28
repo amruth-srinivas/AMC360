@@ -57,6 +57,7 @@ import {
 } from "./issues-onboarding";
 import { typeTextLive } from "./type-text-live";
 import { ProjectIssuesGanttTimeline } from "./project-issues-gantt-timeline";
+import { IssueDevelopmentActivity } from "./issue-development-activity";
 import { Backdrop } from "./tailgrids/core/overlay";
 import { UserAvatar } from "./ui/avatar";
 import { Badge } from "./ui/badge";
@@ -2820,6 +2821,7 @@ function IssueDetailDrawer({
     queryKey: ["issue", projectId, issueId],
     queryFn: () => api.get<Issue>(`/projects/${projectId}/issues/${issueId}`),
   });
+  const { user } = useAuth();
   const issue = query.data;
   const contextById = useMemo(() => {
     if (!issue) return new Map<number, Issue>();
@@ -3212,6 +3214,12 @@ function IssueDetailDrawer({
                 </div>
               ) : null}
             </Section>
+
+            <IssueDevelopmentActivity
+              projectId={projectId}
+              issueId={issueId}
+              canManage={user?.role === "admin" || user?.role === "team_lead"}
+            />
 
             <Section title="Activity">
               <div className="space-y-2">

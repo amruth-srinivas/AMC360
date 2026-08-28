@@ -5,6 +5,7 @@ from app.api.v1 import (
     auth,
     calendar,
     db_monitoring,
+    github,
     health_checks,
     issues,
     notifications,
@@ -27,6 +28,7 @@ api_router.include_router(projects.router)
 api_router.include_router(sprints.router)
 api_router.include_router(issues.router)
 api_router.include_router(releases.router)
+api_router.include_router(github.router)
 api_router.include_router(templates.router)
 api_router.include_router(reports.router)
 api_router.include_router(health_checks.router)

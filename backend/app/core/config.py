@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_public_url: str = "http://172.18.100.54:9000"
 
+    github_app_id: str = ""
+    github_app_private_key: str = ""
+    github_app_private_key_path: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

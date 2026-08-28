@@ -15,6 +15,7 @@ from app.models.entities import (
     CalendarEventTypeConfig,
     DbMetricEntry,
     HealthCheckEntry,
+    DevelopmentActivity,
     Issue,
     IssueAssignee,
     IssueComment,
@@ -189,6 +190,9 @@ async def delete_project(db: AsyncSession, project: Project) -> None:
         (await db.execute(select(Issue.id).where(Issue.project_id == project_id))).scalars().all()
     )
     if issue_ids:
+        await db.execute(
+            delete(DevelopmentActivity).where(DevelopmentActivity.issue_id.in_(issue_ids))
+        )
         await db.execute(delete(IssueComment).where(IssueComment.issue_id.in_(issue_ids)))
         await db.execute(
             delete(IssueDependency).where(
