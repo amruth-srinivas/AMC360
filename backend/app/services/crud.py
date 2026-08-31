@@ -123,7 +123,7 @@ async def create_project(db: AsyncSession, payload: ProjectCreate) -> Project:
 
 
 async def update_project(db: AsyncSession, project: Project, payload: ProjectUpdate) -> Project:
-    updates = payload.model_dump(exclude_unset=True, exclude={"member_ids"})
+    updates = payload.model_dump(exclude_unset=True, exclude={"member_ids", "clear_github"})
     if "contact_persons" in updates and updates["contact_persons"] is not None:
         updates["contact_persons"] = [
             person if isinstance(person, dict) else person
@@ -737,7 +737,7 @@ async def delete_event_type(db: AsyncSession, item: CalendarEventTypeConfig) -> 
 
 
 async def create_calendar_event(db: AsyncSession, payload: CalendarEventCreate) -> CalendarEvent:
-    data = _normalize_event_times(payload.model_dump())
+    data = _normalize_event_times(payload.model_dump(exclude={"attendee_ids"}))
     _assert_done_allowed(data.get("status"), data.get("milestones"))
     item = CalendarEvent(**data)
     db.add(item)
@@ -749,7 +749,7 @@ async def create_calendar_event(db: AsyncSession, payload: CalendarEventCreate) 
 async def update_calendar_event(
     db: AsyncSession, item: CalendarEvent, payload: CalendarEventUpdate
 ) -> CalendarEvent:
-    data = payload.model_dump(exclude_unset=True)
+    data = payload.model_dump(exclude_unset=True, exclude={"attendee_ids"})
     merged = {
         "start_at": data.get("start_at", item.start_at),
         "end_at": data.get("end_at", item.end_at),

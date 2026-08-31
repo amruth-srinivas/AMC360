@@ -70,19 +70,40 @@ async def assert_project_access(
         raise HTTPException(status_code=403, detail="Project access denied")
 
 
+async def is_project_manager(
+    project_id: int,
+    current_user: User,
+    db: AsyncSession,
+) -> bool:
+    """Admin or this project's assigned team lead."""
+    if current_user.role == RoleEnum.ADMIN:
+        return True
+    project = await db.get(Project, project_id)
+    return bool(project and project.team_lead_id == current_user.id)
+
+
+async def assert_can_manage_project(
+    project_id: int,
+    current_user: User,
+    db: AsyncSession,
+    *,
+    detail: str = "Only the project team lead or an admin can do this",
+) -> None:
+    if await is_project_manager(project_id, current_user, db):
+        return
+    raise HTTPException(status_code=403, detail=detail)
+
+
 async def assert_can_manage_report_library(
     project_id: int,
     current_user: User,
     db: AsyncSession,
 ) -> None:
     """Admin or the project's assigned team lead can manage report types/templates."""
-    if current_user.role == RoleEnum.ADMIN:
-        return
-    project = await db.get(Project, project_id)
-    if project and project.team_lead_id == current_user.id:
-        return
-    raise HTTPException(
-        status_code=403,
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
         detail="Only the project team lead or an admin can manage report types",
     )
 

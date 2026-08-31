@@ -8,6 +8,7 @@ import {
   ChevronDown,
   FileText,
   FolderKanban,
+  Github,
   Hash,
   LayoutGrid,
   LayoutList,
@@ -38,7 +39,7 @@ import {
   DialogTitle,
 } from "./tailgrids/core/dialog";
 import { api } from "../lib/api";
-import { buildProjectFormData, projectSchema, type ProjectFormValues } from "../lib/project-form";
+import { buildProjectFormData, githubDisplayLabel, projectSchema, type ProjectFormValues } from "../lib/project-form";
 import { cn } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
 
@@ -87,6 +88,9 @@ type Project = {
   member_ids: number[];
   members?: ProjectUserSummary[];
   documents?: ProjectDocument[];
+  github_url?: string | null;
+  github_repository_id?: number | null;
+  github_repository_full_name?: string | null;
 };
 
 type StatusFilter = "all" | ProjectStatus;
@@ -249,7 +253,12 @@ function ProjectRow({
         <div className="min-w-0">
           <p className="font-mono text-[10px] leading-none tracking-wide text-ink-faint">{project.project_no}</p>
           <p className="mt-1 truncate text-[13.5px] font-bold text-ink">{project.name}</p>
-          {project.details?.trim() ? (
+          {project.github_url ? (
+            <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-ink-dim">
+              <Github className="h-3 w-3 shrink-0" />
+              {githubDisplayLabel(project.github_url)}
+            </p>
+          ) : project.details?.trim() ? (
             <p className="mt-0.5 line-clamp-1 text-xs text-ink-dim">{project.details}</p>
           ) : null}
         </div>
@@ -308,6 +317,9 @@ function CompactRow({
       >
         <span className="w-28 shrink-0 truncate font-mono text-[10px] text-ink-faint">{project.project_no}</span>
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{project.name}</span>
+        {project.github_url ? (
+          <Github className="hidden h-3.5 w-3.5 shrink-0 text-ink-dim sm:block" aria-label="GitHub linked" />
+        ) : null}
         <span className="hidden min-w-0 max-w-[16rem] truncate text-sm text-ink-dim md:block">{project.client_name}</span>
         <StatusPill status={project.status} />
         <span className="w-7 shrink-0" aria-hidden />
@@ -355,6 +367,12 @@ function ProjectCard({
           <StatusPill status={project.status} />
         </div>
         <h3 className="mt-2 text-[15px] font-bold leading-snug text-ink">{project.name}</h3>
+        {project.github_url ? (
+          <p className="mt-1 flex items-center gap-1 truncate text-xs text-ink-dim">
+            <Github className="h-3 w-3 shrink-0" />
+            {githubDisplayLabel(project.github_url)}
+          </p>
+        ) : null}
         <p className="mt-1 break-words text-sm text-ink-dim [overflow-wrap:anywhere]">{project.client_name}</p>
         {project.customer_name ? (
           <p className="mt-0.5 truncate text-xs text-ink-faint">{project.customer_name}</p>
@@ -443,6 +461,7 @@ export function ProjectsPage() {
       team_lead_id: user?.id,
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
+      github_url: "",
     },
   });
 
@@ -545,6 +564,7 @@ export function ProjectsPage() {
       team_lead_id: user?.id,
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
+      github_url: "",
     });
     setCreateOpen(true);
   }
@@ -915,6 +935,15 @@ export function ProjectsPage() {
                 </FormField>
                 <FormField label="Details" error={form.formState.errors.details?.message}>
                   <Textarea rows={3} {...form.register("details")} placeholder="Project overview" />
+                </FormField>
+                <FormField label="GitHub" error={form.formState.errors.github_url?.message} icon={Github}>
+                  <Controller
+                    control={form.control}
+                    name="github_url"
+                    render={({ field }) => (
+                      <IconInput placeholder="https://github.com/org/repo or org/repo" {...field} />
+                    )}
+                  />
                 </FormField>
 
                 <div className="rounded-lg border border-gray-100 bg-gray-50/70 p-3">

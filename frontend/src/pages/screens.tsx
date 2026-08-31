@@ -38,6 +38,7 @@ import {
   Hash,
   MapPin,
   FileText,
+  Github,
   Plus,
   X,
   Eye,
@@ -116,6 +117,7 @@ const LoginDitherBackground = lazy(() =>
   })),
 );
 import { ProjectEditDrawer } from "../components/project-edit-drawer";
+import { githubDisplayLabel } from "../lib/project-form";
 
 type ContactPerson = {
   name: string;
@@ -178,6 +180,9 @@ type Project = {
   member_ids: number[];
   members?: ProjectUserSummary[];
   documents?: ProjectDocument[];
+  github_url?: string | null;
+  github_repository_id?: number | null;
+  github_repository_full_name?: string | null;
 };
 
 const DOCUMENT_CATEGORIES: Array<{ value: ProjectDocumentCategory; label: string }> = [
@@ -267,6 +272,7 @@ const projectSchema = z
     team_lead_id: z.number().optional(),
     member_ids: z.array(z.number()),
     contact_persons: z.array(contactPersonSchema),
+    github_url: z.string().max(500).optional().or(z.literal("")),
   })
   .superRefine((data, ctx) => {
     const filledContacts = data.contact_persons.filter((person) => person.name?.trim());
@@ -882,6 +888,12 @@ export function ProjectDetailPage() {
   const showReleasesTab = Boolean(project?.is_managed_project);
 
   useEffect(() => {
+    if (activeTab === "approvals" && !canManageReports) {
+      setActiveTab("details");
+    }
+  }, [activeTab, canManageReports]);
+
+  useEffect(() => {
     if (!location.pathname.includes("/releases")) return;
     if (project && !project.is_managed_project) {
       navigate(`/projects/${projectId}`, { replace: true });
@@ -934,7 +946,9 @@ export function ProjectDetailPage() {
       count: reportLibraryDocs || reportLibraryTypes.length || projectReports.length,
     },
     { id: "calendar" as const, label: "Calendar", count: projectEvents.length },
-    { id: "approvals" as const, label: "Approvals", count: projectApprovals.length },
+    ...(canManageReports
+      ? [{ id: "approvals" as const, label: "Approvals", count: projectApprovals.length }]
+      : []),
     ...(hasProjectManagement ? [{ id: "issues" as const, label: "Issues" }] : []),
     ...(showReleasesTab ? [{ id: "releases" as const, label: "Releases" }] : []),
   ];
@@ -1022,6 +1036,17 @@ export function ProjectDetailPage() {
                     Project management
                   </Badge>
                 ) : null}
+                {project?.github_url ? (
+                  <a
+                    href={project.github_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-medium text-gray-700 transition hover:border-primary/40 hover:text-primary"
+                  >
+                    <Github className="h-3.5 w-3.5" />
+                    {project.github_repository_full_name || githubDisplayLabel(project.github_url)}
+                  </a>
+                ) : null}
               </div>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-gray-900 sm:text-[28px]">
                 {project?.name ?? "Project"}
@@ -1107,14 +1132,33 @@ export function ProjectDetailPage() {
                   { label: "Client company", value: project?.client_name },
                   { label: "Customer name", value: project?.customer_name },
                   { label: "Company address", value: project?.company_address },
+                  {
+                    label: "GitHub",
+                    value: project?.github_repository_full_name || project?.github_url,
+                    href: project?.github_url,
+                  },
                 ].map((item) => (
                   <div
                     key={item.label}
                     className="rounded-xl border border-gray-100 bg-gray-50/70 px-3.5 py-3"
                   >
                     <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">{item.label}</p>
-                    <p className={`mt-1 text-sm font-medium text-gray-900 ${item.mono ? "font-mono" : ""}`}>
-                      {item.value?.trim() ? item.value : "—"}
+                    <p className={`mt-1 text-sm font-medium text-gray-900 ${"mono" in item && item.mono ? "font-mono" : ""}`}>
+                      {"href" in item && item.href && item.value?.trim() ? (
+                        <a
+                          href={item.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 text-primary hover:underline"
+                        >
+                          <Github className="h-3.5 w-3.5 shrink-0" />
+                          {item.value}
+                        </a>
+                      ) : item.value?.trim() ? (
+                        item.value
+                      ) : (
+                        "—"
+                      )}
                     </p>
                   </div>
                 ))}
@@ -1275,12 +1319,15 @@ export function ProjectDetailPage() {
           </div>
         ) : null}
 
-        {activeTab === "tickets" ? <ProjectTicketsPanel projectId={projectId} /> : null}
+        {activeTab === "tickets" ? (
+          <ProjectTicketsPanel projectId={projectId} canManage={canManageReports} />
+        ) : null}
 
         {activeTab === "issues" && hasProjectManagement && project ? (
           <div className="flex min-h-0 flex-1 flex-col">
             <ProjectIssuesPanel
               projectId={projectId}
+              canManage={canManageReports}
               openIssueId={issuesFocusId}
               members={[
                 ...(project.team_lead ? [project.team_lead] : []),
@@ -1313,7 +1360,16 @@ export function ProjectDetailPage() {
           />
         ) : null}
 
-        {activeTab === "calendar" ? <ProjectCalendarPanel projectId={projectId} /> : null}
+        {activeTab === "calendar" ? (
+          <ProjectCalendarPanel
+            projectId={projectId}
+            canManage={canManageReports}
+            members={[
+              ...(project?.team_lead ? [project.team_lead] : []),
+              ...((project?.members ?? []).filter((m) => m.id !== project?.team_lead_id)),
+            ]}
+          />
+        ) : null}
 
         {activeTab === "approvals" ? (
           projectApprovals.length === 0 ? (
@@ -1679,6 +1735,8 @@ export function AdminTemplatesPage() {
 }
 
 export function TicketsPage() {
+  const { user } = useAuth();
+  const canRaise = user?.role === "admin" || user?.role === "team_lead";
   const queryClient = useQueryClient();
   const tickets = useTickets();
   const projects = useProjects();
@@ -1725,8 +1783,16 @@ export function TicketsPage() {
 
   return (
     <div>
-      <PageHeader title="Tickets" description="Operational issue tracking with table and board visibility." />
-      <div className="grid gap-6 lg:grid-cols-[minmax(280px,360px)_1fr] lg:items-start">
+      <PageHeader
+        title="Tickets"
+        description={
+          canRaise
+            ? "Operational issue tracking with table and board visibility."
+            : "Tickets assigned to you."
+        }
+      />
+      <div className={`grid gap-6 lg:items-start ${canRaise ? "lg:grid-cols-[minmax(280px,360px)_1fr]" : ""}`}>
+        {canRaise ? (
         <FormPanel title="Raise ticket" description="Log a maintenance issue from email complaints or manual intake.">
           <form className="grid gap-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
             <Field label="Project" error={form.formState.errors.project_id?.message}>
@@ -1774,8 +1840,9 @@ export function TicketsPage() {
             </Button>
           </form>
         </FormPanel>
+        ) : null}
         <div className="space-y-4">
-          <DataPanel title="All tickets" count={(tickets.data ?? []).length}>
+          <DataPanel title={canRaise ? "All tickets" : "Assigned tickets"} count={(tickets.data ?? []).length}>
             <TableContainer>
               <Table>
                 <TableHead>
@@ -2417,6 +2484,7 @@ export function AdminProjectsPage() {
       team_lead_id: undefined,
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
+      github_url: "",
     },
   });
 
@@ -2445,6 +2513,7 @@ export function AdminProjectsPage() {
       team_lead_id: undefined,
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
+      github_url: "",
     });
     setPendingDocs([]);
     setDocCategory("amc_terms");
@@ -2479,7 +2548,8 @@ export function AdminProjectsPage() {
               email: person.email ?? "",
               phone: person.phone ?? "",
             }))
-          : [{ name: "", designation: "", email: "", phone: "" }],
+            : [{ name: "", designation: "", email: "", phone: "" }],
+      github_url: project.github_url ?? "",
     });
     setPendingDocs([]);
     setDocCategory("amc_terms");
@@ -2526,6 +2596,7 @@ export function AdminProjectsPage() {
     }
     data.append("member_ids", JSON.stringify(memberIds));
     data.append("contact_persons", JSON.stringify(contactPersons));
+    data.append("github_url", values.github_url?.trim() ?? "");
     return data;
   }
 
@@ -2874,6 +2945,20 @@ export function AdminProjectsPage() {
                     />
                   </FormField>
                 </div>
+
+                <FormField className="gap-1" label="GitHub" error={form.formState.errors.github_url?.message} icon={Github}>
+                  <Controller
+                    control={form.control}
+                    name="github_url"
+                    render={({ field }) => (
+                      <IconInput
+                        className="font-mono !rounded-md !py-1.5 !pr-3 text-sm"
+                        placeholder="https://github.com/org/repo or org/repo"
+                        {...field}
+                      />
+                    )}
+                  />
+                </FormField>
 
                 <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_180px]">
                   <FormField className="gap-1" label="Details" error={form.formState.errors.details?.message}>

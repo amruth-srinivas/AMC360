@@ -118,6 +118,43 @@ async def issue_assignee_map(db: AsyncSession, issue_ids: list[int]) -> dict[int
     return mapping
 
 
+async def user_is_issue_assignee(db: AsyncSession, issue: Issue, user_id: int) -> bool:
+    if issue.assignee_id == user_id:
+        return True
+    mapping = await issue_assignee_map(db, [issue.id])
+    return user_id in (mapping.get(issue.id) or [])
+
+
+def member_forbidden_status_change(current: IssueStatus, new_status: IssueStatus | None) -> bool:
+    """Team members may work an issue through In review; only leads close or reopen."""
+    if new_status is None:
+        return False
+    return current is IssueStatus.DONE or new_status is IssueStatus.DONE
+
+
+async def expand_issue_ancestors(
+    db: AsyncSession, project_id: int, rows: list[Issue]
+) -> list[Issue]:
+    """Include parent stories/epics so assigned work still has hierarchy context."""
+    by_id = {row.id: row for row in rows}
+    missing = {row.parent_id for row in rows if row.parent_id and row.parent_id not in by_id}
+    while missing:
+        result = await db.execute(
+            select(Issue).where(
+                Issue.project_id == project_id,
+                Issue.id.in_(missing),
+                _active_filter(),
+            )
+        )
+        found = list(result.scalars().all())
+        missing = set()
+        for row in found:
+            by_id[row.id] = row
+            if row.parent_id and row.parent_id not in by_id:
+                missing.add(row.parent_id)
+    return list(by_id.values())
+
+
 def _resolve_assignee_ids(
     *,
     assignee_ids: list[int] | None = None,
@@ -230,30 +267,12 @@ async def _validate_parent_and_sprint(
     return parent
 
 
-def _validate_assignee(issue_type: IssueType, assignee_id: int | None) -> None:
-    if issue_type in EXECUTABLE_TYPES and assignee_id is None:
+def _validate_assignees(issue_type: IssueType, assignee_ids: list[int]) -> None:
+    if issue_type in EXECUTABLE_TYPES and not assignee_ids:
         raise HTTPException(
             status_code=400,
             detail=f"{issue_type.value.title()}s require an assignee",
         )
-
-
-def _resolve_owner_assignee(
-    issue_type: IssueType,
-    *,
-    assignee_ids: list[int] | None = None,
-    assignee_id: int | None = None,
-) -> int | None:
-    if issue_type in EXECUTABLE_TYPES:
-        uid = assignee_id
-        if uid is None and assignee_ids:
-            uid = assignee_ids[0]
-        return uid
-    if assignee_id is not None:
-        return assignee_id
-    if assignee_ids:
-        return assignee_ids[0]
-    return None
 
 
 def compute_progress_metrics(all_issues: list[Issue]) -> dict[int, tuple[int, int, int]]:
@@ -314,15 +333,22 @@ async def to_issue_read(
     dependency_map: dict[int, list[int]] | None = None,
     progress_map: dict[int, tuple[int, int, int]] | None = None,
 ) -> IssueRead:
-    assignee_id = issue.assignee_id
-    assignee_name: str | None = None
-    if assignee_id:
-        name_ids = {assignee_id, issue.reporter_id}
-        names = names or await user_names(db, name_ids)
-        missing = name_ids - set(names)
-        if missing:
-            names = {**names, **(await user_names(db, missing))}
-        assignee_name = names.get(assignee_id)
+    if assignee_map is None:
+        assignee_map = await issue_assignee_map(db, [issue.id])
+    assignee_ids = list(dict.fromkeys(assignee_map.get(issue.id) or []))
+    if not assignee_ids and issue.assignee_id:
+        assignee_ids = [issue.assignee_id]
+    assignee_id = assignee_ids[0] if assignee_ids else None
+
+    name_ids = set(assignee_ids)
+    if issue.reporter_id:
+        name_ids.add(issue.reporter_id)
+    names = names or {}
+    missing = name_ids - set(names)
+    if missing:
+        names = {**names, **(await user_names(db, missing))}
+    assignee_name = names.get(assignee_id) if assignee_id else None
+    assignee_names = [names.get(uid) or "User" for uid in assignee_ids]
 
     child_count = 0
     child_done = 0
@@ -364,7 +390,10 @@ async def to_issue_read(
             .order_by(Issue.rank.asc(), Issue.id.asc())
         )
         kids = list(kids_result.scalars().all())
+        child_assignee_map = await issue_assignee_map(db, [kid.id for kid in kids])
         child_ids = {uid for kid in kids for uid in (kid.assignee_id, kid.reporter_id) if uid}
+        for uids in child_assignee_map.values():
+            child_ids.update(uids)
         child_names = {**(names or {}), **(await user_names(db, child_ids - set(names or {})))}
         child_progress = compute_progress_metrics(kids) if kids else {}
         children = [
@@ -372,6 +401,7 @@ async def to_issue_read(
                 db,
                 kid,
                 names=child_names,
+                assignee_map=child_assignee_map,
                 progress_map=child_progress,
             )
             for kid in kids
@@ -404,9 +434,6 @@ async def to_issue_read(
             for row in comment_rows
         ]
 
-    if assignee_name is None and assignee_id and names:
-        assignee_name = names.get(assignee_id)
-
     return IssueRead(
         id=issue.id,
         project_id=issue.project_id,
@@ -420,8 +447,8 @@ async def to_issue_read(
         priority=issue.priority,
         assignee_id=assignee_id,
         assignee_name=assignee_name,
-        assignee_ids=[assignee_id] if assignee_id else [],
-        assignee_names=[assignee_name] if assignee_name else [],
+        assignee_ids=assignee_ids,
+        assignee_names=assignee_names,
         reporter_id=issue.reporter_id,
         reporter_name=(names or {}).get(issue.reporter_id),
         story_points=issue.story_points,
@@ -641,12 +668,12 @@ async def create_issue(
         db, project.id, payload.type, payload.parent_id, payload.sprint_id
     )
     _validate_dates(payload.start_date, payload.due_date)
-    assignee_id = _resolve_owner_assignee(
-        payload.type,
+    assignee_ids = _resolve_assignee_ids(
         assignee_ids=payload.assignee_ids,
         assignee_id=payload.assignee_id,
     )
-    _validate_assignee(payload.type, assignee_id)
+    _validate_assignees(payload.type, assignee_ids)
+    assignee_id = assignee_ids[0] if assignee_ids else None
 
     severity = payload.severity if payload.type == IssueType.BUG else None
     if payload.type == IssueType.BUG and severity is None:
@@ -690,8 +717,7 @@ async def create_issue(
     )
     db.add(issue)
     await db.flush()
-    if assignee_id:
-        db.add(IssueAssignee(issue_id=issue.id, user_id=assignee_id))
+    await set_issue_assignees(db, issue, assignee_ids)
     if payload.depends_on_ids and payload.type == IssueType.TASK:
         await set_issue_dependencies(db, issue, payload.depends_on_ids, project.id)
     await db.commit()
@@ -733,15 +759,16 @@ async def update_issue(db: AsyncSession, issue: Issue, payload: IssueUpdate) -> 
                 db, issue.project_id, next_type, next_parent, next_sprint
             )
 
-    assignee_id = issue.assignee_id
+    assignee_ids_next: list[int] | None = None
     if payload.clear_assignee:
-        assignee_id = None
-    elif payload.assignee_id is not None:
-        assignee_id = payload.assignee_id
+        assignee_ids_next = []
     elif payload.assignee_ids is not None:
-        assignee_id = payload.assignee_ids[0] if payload.assignee_ids else None
+        assignee_ids_next = _resolve_assignee_ids(assignee_ids=payload.assignee_ids)
+    elif payload.assignee_id is not None:
+        assignee_ids_next = [payload.assignee_id]
     elif "assignee_id" in data:
-        assignee_id = data.pop("assignee_id")
+        uid = data.pop("assignee_id")
+        assignee_ids_next = [uid] if uid is not None else []
 
     if "assignee_id" in data:
         data.pop("assignee_id")
@@ -794,14 +821,9 @@ async def update_issue(db: AsyncSession, issue: Issue, payload: IssueUpdate) -> 
         issue.story_points = None
         issue.estimate_days = None
 
-    if issue.type in EXECUTABLE_TYPES and (
-        payload.clear_assignee or payload.assignee_id is not None or payload.assignee_ids is not None
-    ):
-        _validate_assignee(issue.type, assignee_id)
-    elif issue.type in (IssueType.EPIC, IssueType.STORY):
-        pass
-    issue.assignee_id = assignee_id
-    await set_issue_assignees(db, issue, [assignee_id] if assignee_id else [])
+    if assignee_ids_next is not None:
+        _validate_assignees(issue.type, assignee_ids_next)
+        await set_issue_assignees(db, issue, assignee_ids_next)
 
     if payload.depends_on_ids is not None:
         await set_issue_dependencies(db, issue, payload.depends_on_ids, issue.project_id)
@@ -928,7 +950,10 @@ async def board_for_sprint(
 ) -> BoardRead:
     rows = await list_issues(db, project_id, sprint_id=sprint_id, backlog=sprint_id is None)
     rows = [row for row in rows if row.type in EXECUTABLE_TYPES]
+    assignee_map = await issue_assignee_map(db, [row.id for row in rows])
     name_ids = {uid for row in rows for uid in (row.assignee_id, row.reporter_id) if uid}
+    for uids in assignee_map.values():
+        name_ids.update(uids)
     names = await user_names(db, name_ids)
     dependency_map = await issue_dependency_map(db, [row.id for row in rows])
     buckets: dict[IssueStatus, list[IssueRead]] = {status: [] for status in BOARD_STATUS_ORDER}
@@ -938,12 +963,14 @@ async def board_for_sprint(
         if row.status not in buckets:
             buckets[IssueStatus.TODO].append(
                 await to_issue_read(
-                    db, row, names=names, dependency_map=dependency_map
+                    db, row, names=names, assignee_map=assignee_map, dependency_map=dependency_map
                 )
             )
             continue
         buckets[row.status].append(
-            await to_issue_read(db, row, names=names, dependency_map=dependency_map)
+            await to_issue_read(
+                db, row, names=names, assignee_map=assignee_map, dependency_map=dependency_map
+            )
         )
     return BoardRead(
         sprint_id=sprint_id,

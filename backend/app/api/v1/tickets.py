@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, is_project_manager
 from app.core.db import get_db
 from app.models.entities import (
     Approval,
@@ -55,6 +55,14 @@ async def _user_name(db: AsyncSession, user_id: int | None) -> str | None:
     return user.name if user else None
 
 
+async def _assert_ticket_visible(ticket: Ticket, current_user: User, db: AsyncSession) -> None:
+    if await is_project_manager(ticket.project_id, current_user, db):
+        return
+    if ticket.assignee_id == current_user.id:
+        return
+    raise HTTPException(status_code=403, detail="You can only view tickets assigned to you")
+
+
 @router.get("", response_model=list[TicketRead])
 async def list_tickets(
     project_id: int | None = None,
@@ -63,7 +71,7 @@ async def list_tickets(
     category: str | None = None,
     issue_type: str | None = None,
     assignee_id: int | None = None,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[TicketRead]:
     stmt = select(Ticket)
@@ -80,7 +88,14 @@ async def list_tickets(
     if assignee_id:
         stmt = stmt.where(Ticket.assignee_id == assignee_id)
     result = await db.execute(stmt)
-    return [TicketRead.model_validate(item) for item in result.scalars().all()]
+    rows = list(result.scalars().all())
+    visible: list[Ticket] = []
+    for ticket in rows:
+        if await is_project_manager(ticket.project_id, current_user, db):
+            visible.append(ticket)
+        elif ticket.assignee_id == current_user.id:
+            visible.append(ticket)
+    return [TicketRead.model_validate(item) for item in visible]
 
 
 @router.post("", response_model=TicketRead)
@@ -89,16 +104,23 @@ async def add_ticket(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TicketRead:
+    if not await is_project_manager(payload.project_id, current_user, db):
+        raise HTTPException(
+            status_code=403,
+            detail="Only the project team lead or an admin can raise tickets",
+        )
     return TicketRead.model_validate(await create_ticket(db, payload, current_user.id))
 
 
 @router.get("/{ticket_id}", response_model=TicketRead)
 async def get_ticket(
     ticket_id: int,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TicketRead:
-    return TicketRead.model_validate(await get_required(db, Ticket, ticket_id))
+    ticket = await get_required(db, Ticket, ticket_id)
+    await _assert_ticket_visible(ticket, current_user, db)
+    return TicketRead.model_validate(ticket)
 
 
 @router.put("/{ticket_id}", response_model=TicketRead)
@@ -109,6 +131,14 @@ async def edit_ticket(
     db: AsyncSession = Depends(get_db),
 ) -> TicketRead:
     ticket = await get_required(db, Ticket, ticket_id)
+    await _assert_ticket_visible(ticket, current_user, db)
+    if not await is_project_manager(ticket.project_id, current_user, db):
+        allowed = set(payload.model_dump(exclude_unset=True)) <= {"status", "status_comment"}
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only update status on tickets assigned to you",
+            )
     return TicketRead.model_validate(
         await update_ticket(db, ticket, payload, current_user.id)
     )
@@ -122,6 +152,7 @@ async def save_ticket_resolution(
     db: AsyncSession = Depends(get_db),
 ) -> TicketRead:
     ticket = await get_required(db, Ticket, ticket_id)
+    await _assert_ticket_visible(ticket, current_user, db)
     if ticket.status == "closed":
         raise HTTPException(status_code=400, detail="Closed tickets cannot be edited")
     return TicketRead.model_validate(
@@ -132,9 +163,11 @@ async def save_ticket_resolution(
 @router.get("/{ticket_id}/comments", response_model=list[TicketCommentRead])
 async def list_comments(
     ticket_id: int,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[TicketCommentRead]:
+    ticket = await get_required(db, Ticket, ticket_id)
+    await _assert_ticket_visible(ticket, current_user, db)
     result = await db.execute(
         select(TicketComment).where(TicketComment.ticket_id == ticket_id).order_by(
             TicketComment.created_at
@@ -155,6 +188,8 @@ async def add_comment(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TicketCommentRead:
+    ticket = await get_required(db, Ticket, ticket_id)
+    await _assert_ticket_visible(ticket, current_user, db)
     comment = await create_ticket_comment(db, ticket_id, payload, current_user.id)
     data = TicketCommentRead.model_validate(comment)
     data.author_name = await _user_name(db, comment.author_id)

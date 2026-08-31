@@ -135,6 +135,41 @@ function childFoldersOf(types: ReportType[], parentId: number | null) {
   return types.filter((item) => folderParentId(item) === parentId);
 }
 
+/** Files uploaded to this folder itself (not nested in a period subfolder). */
+function directUploadDocuments(item: ReportType) {
+  const docs = item.documents ?? [];
+  if (isRecurringType(item)) {
+    return docs.filter((doc) => !doc.period_label?.trim());
+  }
+  return docs;
+}
+
+function folderSidebarSubtitle(item: ReportType, childCount: number, periodCount: number) {
+  const direct = directUploadDocuments(item);
+  const parts: string[] = [];
+  if (childCount > 0) {
+    parts.push(`${childCount} subfolder${childCount === 1 ? "" : "s"}`);
+  }
+  if (isRecurringType(item) && periodCount > 0) {
+    parts.push(`${periodCount} period${periodCount === 1 ? "" : "s"}`);
+  }
+  parts.push(`Direct uploads · ${direct.length} file${direct.length === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+
+function folderSubtreeStats(types: ReportType[], folderId: number) {
+  let folders = 0;
+  let docs = 0;
+  const visit = (id: number, countFolder: boolean) => {
+    if (countFolder) folders += 1;
+    const node = types.find((item) => item.id === id);
+    docs += node?.documents?.length ?? 0;
+    for (const child of childFoldersOf(types, id)) visit(child.id, true);
+  };
+  visit(folderId, false);
+  return { folders, docs };
+}
+
 function folderPath(types: ReportType[], typeId: number) {
   const byId = new Map(types.map((item) => [item.id, item]));
   const path: ReportType[] = [];
@@ -763,12 +798,37 @@ export function ProjectReportLibrary({
   const deleteTypeMutation = useMutation({
     mutationFn: (id: number) => api.delete(`/projects/${projectId}/report-types/${id}`),
     onSuccess: async (_data, id) => {
-      await queryClient.invalidateQueries({ queryKey: ["project-report-types", projectId] });
-      if (nav.kind !== "root" && nav.typeId === id) setNav({ kind: "root" });
+      const parentId = typeMap.get(id)?.parent_id ?? null;
+      const viewingDeleted =
+        nav.kind !== "root" &&
+        (nav.typeId === id || folderPath(types, nav.typeId).some((part) => part.id === id));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["project-report-types", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["project-releases", projectId] }),
+      ]);
+      if (viewingDeleted) {
+        setNav(parentId ? { kind: "type", typeId: parentId } : { kind: "root" });
+      }
       toast.success("Folder deleted");
     },
     onError: (error: Error) => toast.error(error.message),
   });
+
+  function confirmAndDeleteFolder(item: ReportType) {
+    const { folders, docs } = folderSubtreeStats(types, item.id);
+    const extra = [
+      folders ? `${folders} subfolder${folders === 1 ? "" : "s"}` : null,
+      docs ? `${docs} document${docs === 1 ? "" : "s"}` : null,
+    ]
+      .filter(Boolean)
+      .join(" and ");
+    const ok = window.confirm(
+      extra
+        ? `Delete folder “${item.name}” and ${extra}? This cannot be undone.`
+        : `Delete folder “${item.name}”? This cannot be undone.`,
+    );
+    if (ok) deleteTypeMutation.mutate(item.id);
+  }
 
   const uploadTemplateMutation = useMutation({
     mutationFn: async ({ typeId, file }: { typeId: number; file: File }) => {
@@ -970,6 +1030,7 @@ export function ProjectReportLibrary({
           const expanded = expandedTypes.has(item.id);
           const periods = periodsForType(item);
           const children = childFoldersOf(types, item.id);
+          const uploads = directUploadDocuments(item);
           const selected = nav.kind !== "root" && nav.typeId === item.id && nav.kind === "type";
           return (
             <li key={item.id}>
@@ -1002,17 +1063,36 @@ export function ProjectReportLibrary({
                   <span className="mt-0.5 shrink-0">
                     <PetiteIcon tone="amber" icon={expanded ? FolderOpen : Folder} />
                   </span>
-                  <span className="break-words leading-snug">{item.name}</span>
+                  <span className="min-w-0">
+                    <span className="block break-words leading-snug">{item.name}</span>
+                    <span
+                      className={`mt-0.5 block text-[11px] font-normal leading-snug ${
+                        selected ? "text-primary/70" : "text-gray-400"
+                      }`}
+                    >
+                      {folderSidebarSubtitle(item, children.length, periods.length)}
+                    </span>
+                  </span>
                 </button>
                 {canManage ? (
-                  <button
-                    type="button"
-                    title={`New subfolder in ${item.name}`}
-                    onClick={() => openCreateType(item.id)}
-                    className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-white hover:text-primary"
-                  >
-                    <Plus className="size-3.5" strokeWidth={2} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      title={`New subfolder in ${item.name}`}
+                      onClick={() => openCreateType(item.id)}
+                      className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-white hover:text-primary"
+                    >
+                      <Plus className="size-3.5" strokeWidth={2} />
+                    </button>
+                    <button
+                      type="button"
+                      title={`Delete ${item.name} and its contents`}
+                      onClick={() => confirmAndDeleteFolder(item)}
+                      className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-gray-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="size-3.5" strokeWidth={2} />
+                    </button>
+                  </>
                 ) : null}
               </div>
               {expanded ? (
@@ -1051,11 +1131,42 @@ export function ProjectReportLibrary({
                         })
                       )}
                     </ul>
-                  ) : children.length === 0 ? (
-                    <p className="mb-1 ml-10 px-2 py-1 text-[11px] text-gray-400">
-                      Direct uploads · {(item.documents ?? []).length} file
-                      {(item.documents ?? []).length === 1 ? "" : "s"}
-                    </p>
+                  ) : null}
+                  {uploads.length > 0 ? (
+                    <ul className="mb-1 ml-7 space-y-0.5 border-l border-gray-200 pl-1.5">
+                      {uploads.map((doc) => (
+                        <li key={doc.id}>
+                          <button
+                            type="button"
+                            title={doc.title}
+                            disabled={previewLoading}
+                            onClick={() => {
+                              setNav({ kind: "type", typeId: item.id });
+                              setSearch("");
+                              void openReportPreview(
+                                `/projects/${projectId}/report-types/${item.id}/documents/${doc.id}/content`,
+                                doc.title,
+                                doc.filename,
+                                doc.content_type,
+                              );
+                            }}
+                            className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs text-gray-600 hover:bg-white disabled:opacity-60"
+                          >
+                            <span className="mt-0.5 shrink-0">
+                              <PetiteIcon tone="emerald" icon={FileText} />
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block break-words leading-snug">{doc.title}</span>
+                              <span className="mt-0.5 block truncate font-mono text-[10px] text-gray-400">
+                                {doc.filename}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : children.length === 0 && !isRecurringType(item) ? (
+                    <p className="mb-1 ml-10 px-2 py-1 text-[11px] text-gray-400">No files yet</p>
                   ) : null}
                 </>
               ) : null}
@@ -1197,24 +1308,28 @@ export function ProjectReportLibrary({
                     className="h-9 w-full rounded-md border border-gray-200 bg-white py-2 pl-10 pr-3 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                   />
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 gap-1.5"
-                  onClick={() => openCreateType()}
-                >
-                  <PetiteIcon tone="amber" icon={FolderPlus} />
-                  {nav.kind === "root" ? "New Folder" : "New subfolder"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 gap-1.5"
-                  onClick={() => setManageOpen(true)}
-                >
-                  <PetiteIcon tone="violet" icon={FileText} />
-                  Document types
-                </Button>
+                {canManage ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0 gap-1.5"
+                      onClick={() => openCreateType()}
+                    >
+                      <PetiteIcon tone="amber" icon={FolderPlus} />
+                      {nav.kind === "root" ? "New Folder" : "New subfolder"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0 gap-1.5"
+                      onClick={() => setManageOpen(true)}
+                    >
+                      <PetiteIcon tone="violet" icon={FileText} />
+                      Document types
+                    </Button>
+                  </>
+                ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <CompactAction
@@ -1226,14 +1341,16 @@ export function ProjectReportLibrary({
                     void typesQuery.refetch();
                   }}
                 />
-                <Button
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => openUpload(nav.kind === "period" ? nav.period : "")}
-                >
-                  <PetiteIcon tone="sky" icon={UploadCloud} />
-                  Upload document
-                </Button>
+                {canManage ? (
+                  <Button
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => openUpload(nav.kind === "period" ? nav.period : "")}
+                  >
+                    <PetiteIcon tone="sky" icon={UploadCloud} />
+                    Upload document
+                  </Button>
+                ) : null}
               </div>
             </div>
 
@@ -1272,6 +1389,16 @@ export function ProjectReportLibrary({
                     >
                       <PetiteIcon tone="violet" icon={Upload} />
                       {activeType.has_template ? "Replace template" : "Upload template"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5 text-rose-700 hover:bg-rose-50"
+                      disabled={deleteTypeMutation.isPending}
+                      onClick={() => confirmAndDeleteFolder(activeType)}
+                    >
+                      <PetiteIcon tone="rose" icon={Trash2} />
+                      Delete folder
                     </Button>
                   </>
                 ) : null}
@@ -1321,6 +1448,7 @@ export function ProjectReportLibrary({
                               {nav.kind === "root" ? "New Folder" : "New subfolder"}
                             </Button>
                           ) : null}
+                          {canManage ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -1330,6 +1458,7 @@ export function ProjectReportLibrary({
                             <PetiteIcon tone="sky" icon={UploadCloud} />
                             Upload
                           </Button>
+                          ) : null}
                         </div>
                       </div>
                     </td>
@@ -1433,6 +1562,17 @@ export function ProjectReportLibrary({
                             disabled={previewLoading && row.kind !== "folder"}
                             onClick={row.onOpen}
                           />
+                          {row.kind === "folder" && row.folderKind === "type" && canManage ? (
+                            <CompactAction
+                              tone="rose"
+                              icon={Trash2}
+                              title="Delete folder and contents"
+                              onClick={() => {
+                                const folder = typeMap.get(row.typeId);
+                                if (folder) confirmAndDeleteFolder(folder);
+                              }}
+                            />
+                          ) : null}
                           {row.kind === "file" && row.canDelete ? (
                             <CompactAction
                               tone="rose"

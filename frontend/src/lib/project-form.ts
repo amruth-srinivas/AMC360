@@ -19,6 +19,8 @@ export const projectSchema = z
     team_lead_id: z.number().optional(),
     member_ids: z.array(z.number()),
     contact_persons: z.array(contactPersonSchema),
+    github_url: z.string().max(500).optional().or(z.literal("")),
+    github_repository_id: z.number().optional(),
   })
   .superRefine((data, ctx) => {
     const filledContacts = data.contact_persons.filter((person) => person.name?.trim());
@@ -50,6 +52,8 @@ export type ProjectFormRecord = {
     email?: string | null;
     phone?: string | null;
   }>;
+  github_url?: string | null;
+  github_repository_id?: number | null;
 };
 
 export function projectToFormValues(project: ProjectFormRecord): ProjectFormValues {
@@ -73,6 +77,8 @@ export function projectToFormValues(project: ProjectFormRecord): ProjectFormValu
             phone: person.phone ?? "",
           }))
         : [{ name: "", designation: "", email: "", phone: "" }],
+    github_url: project.github_url ?? "",
+    github_repository_id: project.github_repository_id ?? undefined,
   };
 }
 
@@ -106,5 +112,20 @@ export function buildProjectFormData(values: ProjectFormValues) {
   }
   data.append("member_ids", JSON.stringify(memberIds));
   data.append("contact_persons", JSON.stringify(contactPersons));
+  data.append("github_url", values.github_url?.trim() ?? "");
+  if (values.github_repository_id) {
+    data.append("github_repository_id", String(values.github_repository_id));
+  }
   return data;
+}
+
+export function githubDisplayLabel(url: string | null | undefined): string {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url.startsWith("http") ? url : `https://${url}`);
+    const path = parsed.pathname.replace(/^\/+|\/+$/g, "");
+    return path || parsed.host;
+  } catch {
+    return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  }
 }

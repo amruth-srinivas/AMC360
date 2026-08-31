@@ -457,7 +457,7 @@ function buildSteps(apiRef: MutableRefObject<IssuesTourApi | null>): Step[] {
       id: "field-assignee",
       target: '[data-tour="issues-create-assignee"]',
       title: "Owner",
-      content: "Optionally assign an owner for epics and stories. Tasks and bugs require an assignee.",
+      content: "Assign one or more people. Tasks and bugs need at least one assignee; epics and stories can stay unassigned.",
     }),
     fieldStep({
       id: "field-priority",

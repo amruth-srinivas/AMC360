@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_roles
+from app.api.deps import get_current_user, require_roles
 from app.core.db import get_db
 from app.models.entities import GitHubInstallation, GitHubRepository, RoleEnum, User
 from app.schemas.common import (
@@ -101,7 +101,7 @@ async def get_installation_repositories(
 @router.get("/repositories", response_model=list[GitHubRepositoryRead])
 async def get_repositories(
     enabled: bool | None = Query(None),
-    _: User = Depends(_manage),
+    _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[GitHubRepositoryRead]:
     stmt = select(GitHubRepository).order_by(GitHubRepository.full_name)
@@ -130,7 +130,7 @@ async def patch_repository(
 @router.get("/repositories/{repository_id}/branches", response_model=GitHubBranchListRead)
 async def get_repository_branches(
     repository_id: int,
-    _: User = Depends(_manage),
+    _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> GitHubBranchListRead:
     items, default_branch = await list_branches(db, repository_id)
@@ -143,7 +143,7 @@ async def get_repository_commits(
     page: int = Query(1, ge=1),
     per_page: int = Query(30, ge=1, le=100),
     ref: str | None = Query(None, max_length=255),
-    _: User = Depends(_manage),
+    _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> GitHubCommitListRead:
     items, has_more, selected_ref = await list_commits(

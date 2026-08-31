@@ -123,11 +123,21 @@ async def _request(
     *,
     token: str,
     params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
     action: str,
+    not_found_ok: bool = False,
 ) -> Any:
     url = path if path.startswith("http") else f"{GITHUB_API}{path}"
     async with httpx.AsyncClient(timeout=30.0) as client:
-        response = await client.request(method, url, headers=_base_headers(token), params=params)
+        response = await client.request(
+            method,
+            url,
+            headers=_base_headers(token),
+            params=params,
+            json=json_body,
+        )
+    if response.status_code == 404 and not_found_ok:
+        return None
     if response.status_code >= 400:
         _raise_for_github(response, action)
     if response.status_code == 204 or not response.content:
@@ -210,6 +220,64 @@ def validate_git_ref(ref: str) -> str:
     if not value or len(value) > 255 or "\n" in value or ".." in value:
         raise HTTPException(status_code=400, detail="Invalid branch or ref")
     return value
+
+
+def release_git_tag_name(version: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(version or "").strip()).strip("-.")
+    if not slug:
+        raise HTTPException(status_code=400, detail="Version cannot be used as a release label")
+    if not slug.lower().startswith("v"):
+        slug = f"v{slug}"
+    return slug[:100]
+
+
+async def list_enabled_repositories(db: AsyncSession) -> list[GitHubRepository]:
+    result = await db.execute(
+        select(GitHubRepository)
+        .where(GitHubRepository.enabled.is_(True))
+        .order_by(GitHubRepository.full_name)
+    )
+    return list(result.scalars().all())
+
+
+def normalize_github_url(value: str | None) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    if re.match(r"^https?://", raw, re.I):
+        url = raw
+    elif raw.lower().startswith("github.com/"):
+        url = f"https://{raw}"
+    elif re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$", raw):
+        url = f"https://github.com/{raw.strip('/')}"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="GitHub link must be a URL or owner/repo (for example acme/app)",
+        )
+    url = url.rstrip("/")
+    if len(url) > 500:
+        raise HTTPException(status_code=400, detail="GitHub link is too long")
+    return url
+
+
+def match_repository_for_url(url: str, repos: list[GitHubRepository]) -> GitHubRepository | None:
+    needle = url.rstrip("/").lower()
+    path = needle
+    try:
+        parsed = needle.split("github.com/", 1)
+        if len(parsed) == 2:
+            path = parsed[1].strip("/")
+    except Exception:
+        path = needle
+    for repo in repos:
+        html = (repo.html_url or "").rstrip("/").lower()
+        full = (repo.full_name or "").lower()
+        if html and (needle == html or needle.startswith(f"{html}/")):
+            return repo
+        if full and (path == full or path.startswith(f"{full}/") or needle.endswith(f"/{full}")):
+            return repo
+    return None
 
 
 async def _enabled_repo(db: AsyncSession, repository_id: int) -> tuple[GitHubRepository, GitHubInstallation]:
@@ -473,3 +541,18 @@ async def fetch_commit(
         repository_full_name=repo.full_name,
         ref=ref,
     )
+
+
+async def latest_commit(
+    db: AsyncSession,
+    repository_id: int,
+    *,
+    ref: str | None = None,
+) -> GitHubCommitRead:
+    items, _, selected_ref = await list_commits(db, repository_id, page=1, per_page=1, ref=ref)
+    if not items:
+        raise HTTPException(status_code=400, detail="No commits found on this branch")
+    commit = items[0]
+    if selected_ref and commit.ref != selected_ref:
+        return commit.model_copy(update={"ref": selected_ref})
+    return commit

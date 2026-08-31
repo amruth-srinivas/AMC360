@@ -113,7 +113,13 @@ function SectionLabel({
   );
 }
 
-export function ProjectTicketsPanel({ projectId }: { projectId: number }) {
+export function ProjectTicketsPanel({
+  projectId,
+  canManage = true,
+}: {
+  projectId: number;
+  canManage?: boolean;
+}) {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState<RaiseTicketDraft>(emptyDraft);
@@ -195,9 +201,12 @@ export function ProjectTicketsPanel({ projectId }: { projectId: number }) {
           <div>
             <h3 className="text-sm font-semibold text-gray-900">Maintenance tickets</h3>
             <p className="text-xs text-gray-500">
-              Log email complaints and track resolution for this project.
+              {canManage
+                ? "Log email complaints and track resolution for this project."
+                : "Tickets assigned to you on this project."}
             </p>
           </div>
+          {canManage ? (
           <button
             type="button"
             onClick={openCreate}
@@ -206,17 +215,22 @@ export function ProjectTicketsPanel({ projectId }: { projectId: number }) {
             <Plus className="size-3.5 shrink-0" strokeWidth={2.5} />
             Raise ticket
           </button>
+          ) : null}
         </div>
 
         {ticketsQuery.isLoading ? (
           <p className="py-12 text-center text-sm text-gray-400">Loading tickets…</p>
         ) : tickets.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-            <p className="text-sm font-medium text-gray-700">No tickets yet</p>
-            <p className="mt-1 max-w-md text-xs text-gray-400">
-              Raise a ticket when a user reports an issue by email or when you spot a maintenance
-              problem.
+            <p className="text-sm font-medium text-gray-700">
+              {canManage ? "No tickets yet" : "No tickets assigned to you"}
             </p>
+            <p className="mt-1 max-w-md text-xs text-gray-400">
+              {canManage
+                ? "Raise a ticket when a user reports an issue by email or when you spot a maintenance problem."
+                : "When a ticket is assigned to you it will show up here."}
+            </p>
+            {canManage ? (
             <button
               type="button"
               onClick={openCreate}
@@ -225,6 +239,7 @@ export function ProjectTicketsPanel({ projectId }: { projectId: number }) {
               <Plus className="size-3.5 shrink-0" strokeWidth={2.5} />
               Raise first ticket
             </button>
+            ) : null}
           </div>
         ) : (
           <TableContainer>

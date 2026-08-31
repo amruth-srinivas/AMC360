@@ -22,6 +22,7 @@ from app.services.github import (
     normalize_shas,
     parse_branch_payload,
     parse_commit_payload,
+    release_git_tag_name,
     validate_git_ref,
 )
 
@@ -138,6 +139,26 @@ def test_validate_git_ref_rejects_unsafe_values():
         validate_git_ref("")
 
 
+def test_release_git_tag_name_prefixes_version():
+    assert release_git_tag_name("8") == "v8"
+    assert release_git_tag_name("v8") == "v8"
+    assert release_git_tag_name("1.2.3") == "v1.2.3"
+    assert release_git_tag_name("Release 8") == "vRelease-8"
+    with pytest.raises(HTTPException):
+        release_git_tag_name("   ")
+
+
+def test_normalize_github_url_accepts_owner_repo():
+    from app.services.github import normalize_github_url
+
+    assert normalize_github_url("acme/demo") == "https://github.com/acme/demo"
+    assert normalize_github_url("https://github.com/acme/demo/") == "https://github.com/acme/demo"
+    assert normalize_github_url("github.com/acme/demo") == "https://github.com/acme/demo"
+    assert normalize_github_url("  ") is None
+    with pytest.raises(HTTPException):
+        normalize_github_url("not a link")
+
+
 def test_normalize_shas_dedupes_and_rejects_invalid():
     assert normalize_shas(["abc1234", "ABC1234"]) == ["abc1234"]
     with pytest.raises(HTTPException) as exc:
@@ -152,6 +173,20 @@ def test_normalize_shas_caps_batch_size():
     with pytest.raises(HTTPException) as exc:
         normalize_shas(shas)
     assert "50" in str(exc.value.detail)
+
+
+def test_match_repository_for_url():
+    from app.services.github import match_repository_for_url
+
+    repos = [
+        SimpleNamespace(id=1, html_url="https://github.com/acme/demo", full_name="acme/demo"),
+        SimpleNamespace(id=2, html_url="https://github.com/acme/other", full_name="acme/other"),
+    ]
+    found = match_repository_for_url("https://github.com/acme/demo", repos)
+    assert found is not None and found.id == 1
+    found = match_repository_for_url("https://github.com/acme/demo/tree/main", repos)
+    assert found is not None and found.id == 1
+    assert match_repository_for_url("https://github.com/acme/missing", repos) is None
 
 
 def test_github_management_roles():
@@ -179,7 +214,7 @@ async def test_github_request_401_sanitized(monkeypatch):
         async def __aexit__(self, *args):
             return False
 
-        async def request(self, method, url, headers=None, params=None):
+        async def request(self, method, url, headers=None, params=None, json=None):
             assert headers["Authorization"].startswith("Bearer ")
             return httpx.Response(403, json={"message": "Bearer ghs_should_not_leak"})
 

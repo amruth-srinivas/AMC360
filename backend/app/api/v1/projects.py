@@ -9,6 +9,7 @@ from app.api.deps import get_current_user, require_roles
 from app.core.db import get_db
 from app.core.security import verify_password
 from app.models.entities import (
+    GitHubRepository,
     Project,
     ProjectDocument,
     ProjectDocumentCategory,
@@ -93,6 +94,12 @@ async def to_project_read(db: AsyncSession, project: Project, member_ids: list[i
         data["amc_terms_url"] = build_object_url(amc_doc.object_key) if amc_doc else None
         if amc_doc and not project.amc_terms_filename:
             data["amc_terms_filename"] = amc_doc.filename
+    if project.github_repository_id:
+        repo = await db.get(GitHubRepository, project.github_repository_id)
+        if repo:
+            data["github_repository_full_name"] = repo.full_name
+            if not data.get("github_url"):
+                data["github_url"] = repo.html_url
     return ProjectRead.model_validate(data)
 
 
@@ -124,6 +131,31 @@ def _optional_int(value: str | None) -> int | None:
     if value is None or value.strip() == "":
         return None
     return int(value)
+
+
+async def _bind_github(
+    db: AsyncSession,
+    *,
+    github_url: str | None,
+    github_repository_id: int | None = None,
+) -> tuple[str | None, int | None]:
+    from app.services.github import (
+        is_github_configured,
+        list_enabled_repositories,
+        match_repository_for_url,
+        normalize_github_url,
+    )
+
+    url = normalize_github_url(github_url)
+    repo: GitHubRepository | None = None
+    if github_repository_id is not None:
+        repo = await db.get(GitHubRepository, github_repository_id)
+        if not repo or not repo.enabled:
+            raise HTTPException(status_code=400, detail="Select an enabled GitHub repository")
+        url = url or repo.html_url
+    elif url and is_github_configured():
+        repo = match_repository_for_url(url, await list_enabled_repositories(db))
+    return url, (repo.id if repo else None)
 
 
 def _parse_category(raw: str) -> ProjectDocumentCategory:
@@ -160,13 +192,17 @@ async def _store_amc_terms(
 
 @router.get("", response_model=list[ProjectRead])
 async def list_projects(
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ProjectRead]:
     rows = await list_rows(db, Project)
     output: list[ProjectRead] = []
     for row in rows:
-        output.append(await to_project_read(db, row, await get_project_member_ids(db, row.id)))
+        member_ids = await get_project_member_ids(db, row.id)
+        if current_user.role != RoleEnum.ADMIN:
+            if current_user.id not in member_ids and row.team_lead_id != current_user.id:
+                continue
+        output.append(await to_project_read(db, row, member_ids))
     return output
 
 
@@ -182,6 +218,8 @@ async def add_project(
     team_lead_id: str | None = Form(None),
     contact_persons: str = Form("[]"),
     member_ids: str = Form("[]"),
+    github_url: str | None = Form(None),
+    github_repository_id: str | None = Form(None),
     amc_terms: UploadFile | None = File(None),
     current_user: User = Depends(require_roles(RoleEnum.ADMIN, RoleEnum.TEAM_LEAD)),
     db: AsyncSession = Depends(get_db),
@@ -197,6 +235,11 @@ async def add_project(
         members = [lead_id, *members]
 
     object_key, filename, content_type = await _store_amc_terms(project_no=project_no, upload=amc_terms)
+    github_link, github_repo_id = await _bind_github(
+        db,
+        github_url=github_url,
+        github_repository_id=_optional_int(github_repository_id),
+    )
 
     payload = ProjectCreate(
         project_no=project_no.strip(),
@@ -210,6 +253,8 @@ async def add_project(
         team_lead_id=lead_id,
         is_managed_project=(status == ProjectStatus.ACTIVE),
         member_ids=members,
+        github_url=github_link,
+        github_repository_id=github_repo_id,
     )
     row = await create_project(db, payload)
     if object_key and filename:
@@ -251,6 +296,8 @@ async def edit_project(
     team_lead_id: str | None = Form(None),
     contact_persons: str | None = Form(None),
     member_ids: str | None = Form(None),
+    github_url: str | None = Form(None),
+    github_repository_id: str | None = Form(None),
     amc_terms: UploadFile | None = File(None),
     current_user: User = Depends(require_roles(RoleEnum.ADMIN, RoleEnum.TEAM_LEAD)),
     db: AsyncSession = Depends(get_db),
@@ -286,6 +333,14 @@ async def edit_project(
         ]
     if member_ids is not None:
         updates["member_ids"] = _parse_member_ids(member_ids)
+    if github_url is not None or github_repository_id is not None:
+        github_link, github_repo_id = await _bind_github(
+            db,
+            github_url=github_url,
+            github_repository_id=_optional_int(github_repository_id),
+        )
+        updates["github_url"] = github_link
+        updates["github_repository_id"] = github_repo_id
 
     next_project_no = updates.get("project_no", row.project_no)
     object_key, filename, content_type = await _store_amc_terms(

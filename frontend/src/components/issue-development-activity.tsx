@@ -34,11 +34,19 @@ function isShaLinked(sha: string, linked: Set<string>) {
 export function IssueDevelopmentActivity({
   projectId,
   issueId,
-  canManage,
+  canLink,
+  canUnlink,
+  issueStatus,
+  onSendToReview,
+  onMarkDone,
 }: {
   projectId: number;
   issueId: number;
-  canManage: boolean;
+  canLink: boolean;
+  canUnlink: boolean;
+  issueStatus?: string;
+  onSendToReview?: () => void;
+  onMarkDone?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [linkOpen, setLinkOpen] = useState(false);
@@ -60,6 +68,10 @@ export function IssueDevelopmentActivity({
   });
 
   const items = activities.data ?? [];
+  const inReview = issueStatus === "in_review";
+  const isDone = issueStatus === "done";
+  const canOfferReview = Boolean(onSendToReview) && items.length > 0 && !inReview && !isDone;
+  const canOfferClose = Boolean(onMarkDone) && items.length > 0 && inReview;
 
   return (
     <section className="space-y-3">
@@ -67,7 +79,7 @@ export function IssueDevelopmentActivity({
         <h3 className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
           Development Activity
         </h3>
-        {canManage ? (
+        {canLink ? (
           <Button size="sm" variant="outline" onClick={() => setLinkOpen(true)}>
             <Plus className="h-3.5 w-3.5" />
             Link activity
@@ -79,8 +91,9 @@ export function IssueDevelopmentActivity({
         <p className="text-sm text-gray-500">Loading development activity…</p>
       ) : items.length === 0 ? (
         <p className="text-sm text-gray-500">
-          No GitHub commits linked yet.
-          {canManage ? " Link commits from a connected repository." : ""}
+          {canLink
+            ? "No GitHub commits linked yet. Link the commits you pushed, then send this to In review."
+            : "No GitHub commits linked yet."}
         </p>
       ) : (
         <div className="space-y-2">
@@ -111,7 +124,7 @@ export function IssueDevelopmentActivity({
                     <ExternalLink className="h-3.5 w-3.5" />
                   </a>
                 ) : null}
-                {canManage ? (
+                {canUnlink ? (
                   <button
                     type="button"
                     className="rounded-md p-1 text-gray-400 hover:bg-rose-50 hover:text-rose-600"
@@ -128,11 +141,35 @@ export function IssueDevelopmentActivity({
         </div>
       )}
 
+      {canOfferReview ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+          <p className="text-xs text-amber-900">
+            Commits are linked. Send this to In review so the team lead can close it.
+          </p>
+          <Button size="sm" onClick={onSendToReview}>
+            Send to In review
+          </Button>
+        </div>
+      ) : null}
+
+      {canOfferClose ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
+          <p className="text-xs text-emerald-900">
+            Review the linked commits, then close this issue.
+          </p>
+          <Button size="sm" onClick={onMarkDone}>
+            Mark done
+          </Button>
+        </div>
+      ) : null}
+
       {linkOpen ? (
         <LinkActivityModal
           projectId={projectId}
           issueId={issueId}
           linkedShas={new Set(items.map((item) => item.external_id.toLowerCase()))}
+          defaultMoveToReview={Boolean(onSendToReview) && !inReview && !isDone}
+          onSendToReview={!inReview && !isDone ? onSendToReview : undefined}
           onClose={() => setLinkOpen(false)}
         />
       ) : null}
@@ -144,11 +181,15 @@ function LinkActivityModal({
   projectId,
   issueId,
   linkedShas,
+  defaultMoveToReview,
+  onSendToReview,
   onClose,
 }: {
   projectId: number;
   issueId: number;
   linkedShas: Set<string>;
+  defaultMoveToReview: boolean;
+  onSendToReview?: () => void;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -158,6 +199,7 @@ function LinkActivityModal({
   const [commitItems, setCommitItems] = useState<GitHubCommit[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
+  const [moveToReview, setMoveToReview] = useState(defaultMoveToReview);
 
   const repos = useQuery({
     queryKey: ["github-repositories", "enabled"],
@@ -208,6 +250,7 @@ function LinkActivityModal({
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["issue-dev-activity", projectId, issueId] });
+      if (moveToReview && onSendToReview) onSendToReview();
       toast.success("Commits linked");
       onClose();
     },
@@ -388,6 +431,18 @@ function LinkActivityModal({
               )}
             </div>
           )}
+
+          {onSendToReview ? (
+            <label className="mt-4 flex items-start gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={moveToReview}
+                onChange={(event) => setMoveToReview(event.target.checked)}
+              />
+              <span>Also send this issue to In review after linking</span>
+            </label>
+          ) : null}
 
           <div className="mt-5 flex justify-end gap-2">
             <Button variant="outline" size="sm" onClick={onClose}>

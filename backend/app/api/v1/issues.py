@@ -1,12 +1,18 @@
 """Issue APIs for managed delivery projects (Epics / Stories / Tasks / Bugs)."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import assert_can_manage_github, assert_project_access, get_current_user
+from app.api.deps import (
+    assert_can_manage_project,
+    assert_project_access,
+    get_current_user,
+    is_project_manager,
+)
 from app.core.db import get_db
 from app.models.entities import IssueStatus, IssueType, Project, User
 from app.schemas.common import (
+    BoardColumnRead,
     BoardRead,
     DevelopmentActivityLinkRequest,
     DevelopmentActivityRead,
@@ -26,17 +32,29 @@ from app.services.issues import (
     board_for_sprint,
     compute_progress_metrics,
     create_issue,
+    expand_issue_ancestors,
     get_issue_for_project,
+    issue_assignee_map,
     list_issues,
+    member_forbidden_status_change,
     rank_issue,
     soft_delete_issue,
     timeline_for_project,
     to_issue_read,
     update_issue,
+    user_is_issue_assignee,
     user_names,
 )
 
 router = APIRouter(prefix="/projects/{project_id}/issues", tags=["issues"])
+
+_MEMBER_ISSUE_PATCH = {"status"}
+
+
+def _assigned_to(issue: IssueRead, user_id: int) -> bool:
+    if issue.assignee_id == user_id:
+        return True
+    return user_id in (issue.assignee_ids or [])
 
 
 @router.get("/board", response_model=BoardRead)
@@ -47,7 +65,20 @@ async def get_board(
     db: AsyncSession = Depends(get_db),
 ) -> BoardRead:
     await assert_project_access(project_id, current_user, db)
-    return await board_for_sprint(db, project_id, sprint_id)
+    board = await board_for_sprint(db, project_id, sprint_id)
+    if await is_project_manager(project_id, current_user, db):
+        return board
+    uid = current_user.id
+    return BoardRead(
+        sprint_id=board.sprint_id,
+        columns=[
+            BoardColumnRead(
+                status=column.status,
+                issues=[issue for issue in column.issues if _assigned_to(issue, uid)],
+            )
+            for column in board.columns
+        ],
+    )
 
 
 @router.get("/timeline", response_model=TimelineRead)
@@ -57,7 +88,21 @@ async def get_timeline(
     db: AsyncSession = Depends(get_db),
 ) -> TimelineRead:
     await assert_project_access(project_id, current_user, db)
-    return await timeline_for_project(db, project_id)
+    timeline = await timeline_for_project(db, project_id)
+    if await is_project_manager(project_id, current_user, db):
+        return timeline
+    assigned = await list_issues(db, project_id, assignee_id=current_user.id)
+    keep = {row.id for row in await expand_issue_ancestors(db, project_id, assigned)}
+
+    def prune(nodes: list):
+        kept = []
+        for node in nodes:
+            children = prune(node.children)
+            if node.id in keep or children:
+                kept.append(node.model_copy(update={"children": children}))
+        return kept
+
+    return timeline.model_copy(update={"issues": prune(timeline.issues)})
 
 
 @router.get("", response_model=list[IssueRead])
@@ -74,6 +119,10 @@ async def get_issues(
     db: AsyncSession = Depends(get_db),
 ) -> list[IssueRead]:
     await assert_project_access(project_id, current_user, db)
+    effective_assignee = assignee_id
+    manager = await is_project_manager(project_id, current_user, db)
+    if not manager:
+        effective_assignee = current_user.id
     rows = await list_issues(
         db,
         project_id,
@@ -81,15 +130,23 @@ async def get_issues(
         backlog=backlog,
         type_=type,
         status=status,
-        assignee_id=assignee_id,
+        assignee_id=effective_assignee,
         epic_id=epic_id,
         search=search,
     )
+    if not manager:
+        rows = await expand_issue_ancestors(db, project_id, rows)
     progress_map = compute_progress_metrics(rows)
+    assignee_map = await issue_assignee_map(db, [row.id for row in rows])
     name_ids = {uid for row in rows for uid in (row.assignee_id, row.reporter_id) if uid}
+    for uids in assignee_map.values():
+        name_ids.update(uids)
     names = await user_names(db, name_ids)
     return [
-        await to_issue_read(db, row, names=names, progress_map=progress_map) for row in rows
+        await to_issue_read(
+            db, row, names=names, assignee_map=assignee_map, progress_map=progress_map
+        )
+        for row in rows
     ]
 
 
@@ -100,7 +157,12 @@ async def post_issue(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> IssueRead:
-    await assert_project_access(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can create issues",
+    )
     project = await get_required(db, Project, project_id)
     issue = await create_issue(db, project, payload, current_user.id)
     return await to_issue_read(db, issue, include_children=True)
@@ -128,6 +190,20 @@ async def patch_issue(
 ) -> IssueRead:
     await assert_project_access(project_id, current_user, db)
     issue = await get_issue_for_project(db, project_id, issue_id)
+    if not await is_project_manager(project_id, current_user, db):
+        if not await user_is_issue_assignee(db, issue, current_user.id):
+            raise HTTPException(status_code=403, detail="You can only update issues assigned to you")
+        extra = set(payload.model_dump(exclude_unset=True)) - _MEMBER_ISSUE_PATCH
+        if extra:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only update status on issues assigned to you",
+            )
+        if member_forbidden_status_change(issue.status, payload.status):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the project team lead or an admin can close or reopen issues",
+            )
     issue = await update_issue(db, issue, payload)
     return await to_issue_read(db, issue, include_children=True, include_comments=True)
 
@@ -142,6 +218,14 @@ async def patch_issue_rank(
 ) -> IssueRead:
     await assert_project_access(project_id, current_user, db)
     issue = await get_issue_for_project(db, project_id, issue_id)
+    if not await is_project_manager(project_id, current_user, db):
+        if not await user_is_issue_assignee(db, issue, current_user.id):
+            raise HTTPException(status_code=403, detail="You can only move issues assigned to you")
+        if member_forbidden_status_change(issue.status, payload.status):
+            raise HTTPException(
+                status_code=403,
+                detail="Only the project team lead or an admin can close or reopen issues",
+            )
     issue = await rank_issue(db, issue, payload)
     return await to_issue_read(db, issue)
 
@@ -154,7 +238,12 @@ async def delete_issue(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
-    await assert_project_access(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can delete issues",
+    )
     issue = await get_issue_for_project(db, project_id, issue_id)
     await soft_delete_issue(db, issue, reparent=reparent)
     return MessageResponse(message="Issue deleted")
@@ -202,8 +291,13 @@ async def post_development_activities(
     db: AsyncSession = Depends(get_db),
 ) -> list[DevelopmentActivityRead]:
     await assert_project_access(project_id, current_user, db)
-    assert_can_manage_github(current_user)
     issue = await get_issue_for_project(db, project_id, issue_id)
+    if not await is_project_manager(project_id, current_user, db):
+        if not await user_is_issue_assignee(db, issue, current_user.id):
+            raise HTTPException(
+                status_code=403,
+                detail="You can only link commits on issues assigned to you",
+            )
     return await link_commits(
         db,
         issue,
@@ -223,7 +317,12 @@ async def delete_development_activity(
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
     await assert_project_access(project_id, current_user, db)
-    assert_can_manage_github(current_user)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can unlink commits",
+    )
     issue = await get_issue_for_project(db, project_id, issue_id)
     await unlink_activity(db, issue, activity_id)
     return MessageResponse(message="Development activity unlinked")

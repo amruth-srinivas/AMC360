@@ -37,6 +37,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Tag,
   Trash2,
   X,
   Zap,
@@ -106,6 +107,8 @@ export type Issue = {
   priority: IssuePriority;
   assignee_id: number | null;
   assignee_name: string | null;
+  assignee_ids?: number[];
+  assignee_names?: string[];
   reporter_id: number;
   reporter_name: string | null;
   story_points: number | null;
@@ -665,16 +668,41 @@ function LabelsInput({
   );
 }
 
+function issueAssigneeIds(issue: Issue): number[] {
+  if (issue.assignee_ids && issue.assignee_ids.length > 0) return issue.assignee_ids;
+  return issue.assignee_id != null ? [issue.assignee_id] : [];
+}
+
+function issueAssigneeNames(issue: Issue): string[] {
+  if (issue.assignee_names && issue.assignee_names.length > 0) return issue.assignee_names;
+  return issue.assignee_name ? [issue.assignee_name] : [];
+}
+
 function AssigneeAvatar({ issue }: { issue: Issue }) {
-  if (issue.assignee_name) {
-    return <UserAvatar name={issue.assignee_name} size="sm" />;
+  const names = issueAssigneeNames(issue);
+  if (names.length === 0) {
+    return (
+      <span
+        className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-300"
+        title="Unassigned"
+      >
+        <Plus className="h-3 w-3" />
+      </span>
+    );
   }
+  const extra = names.length - 3;
   return (
-    <span
-      className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-300"
-      title="Unassigned"
-    >
-      <Plus className="h-3 w-3" />
+    <span className="inline-flex items-center" title={names.join(", ")}>
+      {names.slice(0, 3).map((name, index) => (
+        <span key={`${name}-${index}`} className={cn(index > 0 && "-ml-1.5")}>
+          <UserAvatar name={name} size="sm" />
+        </span>
+      ))}
+      {extra > 0 ? (
+        <span className="-ml-1.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full border border-white bg-gray-100 px-1 text-[10px] font-medium text-gray-600">
+          +{extra}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -703,14 +731,14 @@ function MemberSelect({
   placeholder = "Unassigned",
 }: {
   members: ProjectMember[];
-  value: number | null;
-  onChange: (id: number | null) => void;
+  value: number[];
+  onChange: (ids: number[]) => void;
   placeholder?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
-  const selected = members.find((m) => m.id === value) ?? null;
+  const selected = members.filter((m) => value.includes(m.id));
   const filtered = members.filter(
     (m) =>
       !q.trim() ||
@@ -727,17 +755,39 @@ function MemberSelect({
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
+  function toggle(id: number) {
+    if (value.includes(id)) {
+      onChange(value.filter((item) => item !== id));
+      return;
+    }
+    onChange([...value, id]);
+  }
+
+  const extra = selected.length - 2;
+  const summary =
+    selected.length === 0
+      ? null
+      : extra > 0
+        ? `${selected[0].name} +${extra + 1}`
+        : selected.map((m) => m.name).join(", ");
+
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-gray-300"
+        className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-left text-sm hover:border-gray-300"
       >
-        {selected ? (
+        {selected.length > 0 ? (
           <>
-            <UserAvatar name={selected.name} size="sm" />
-            <span className="min-w-0 flex-1 truncate font-medium text-gray-800">{selected.name}</span>
+            <span className="inline-flex items-center">
+              {selected.slice(0, 3).map((m, index) => (
+                <span key={m.id} className={cn(index > 0 && "-ml-1.5")}>
+                  <UserAvatar name={m.name} size="sm" />
+                </span>
+              ))}
+            </span>
+            <span className="min-w-0 flex-1 truncate font-medium text-gray-800">{summary}</span>
           </>
         ) : (
           <>
@@ -768,33 +818,31 @@ function MemberSelect({
               type="button"
               className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
               onClick={() => {
-                onChange(null);
-                setOpen(false);
+                onChange([]);
                 setQ("");
               }}
             >
               <span className="h-6 w-6 rounded-full border border-dashed border-gray-300" />
               Unassigned
             </button>
-            {filtered.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-primary/[0.04]"
-                onClick={() => {
-                  onChange(m.id);
-                  setOpen(false);
-                  setQ("");
-                }}
-              >
-                <UserAvatar name={m.name} size="sm" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium text-gray-900">{m.name}</span>
-                  <span className="block truncate text-[11px] text-gray-400">{m.email}</span>
-                </span>
-                {value === m.id ? <Check className="h-4 w-4 text-primary" /> : null}
-              </button>
-            ))}
+            {filtered.map((m) => {
+              const checked = value.includes(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-primary/[0.04]"
+                  onClick={() => toggle(m.id)}
+                >
+                  <UserAvatar name={m.name} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-gray-900">{m.name}</span>
+                    <span className="block truncate text-[11px] text-gray-400">{m.email}</span>
+                  </span>
+                  {checked ? <Check className="h-4 w-4 text-primary" /> : null}
+                </button>
+              );
+            })}
             {filtered.length === 0 ? (
               <p className="px-3 py-3 text-center text-xs text-gray-400">No matches</p>
             ) : null}
@@ -1886,9 +1934,11 @@ function SortableIssueRow({
         {display.assignee ? (
           <span className="inline-flex shrink-0 items-center gap-1.5">
             <AssigneeAvatar issue={issue} />
-            {issue.assignee_name ? (
-              <span className="hidden max-w-[6rem] truncate text-xs text-gray-500 lg:inline">
-                {issue.assignee_name}
+            {issueAssigneeNames(issue).length > 0 ? (
+              <span className="hidden max-w-[8rem] truncate text-xs text-gray-500 lg:inline">
+                {issueAssigneeNames(issue).length === 1
+                  ? issueAssigneeNames(issue)[0]
+                  : `${issueAssigneeNames(issue)[0]} +${issueAssigneeNames(issue).length - 1}`}
               </span>
             ) : (
               <span className="hidden text-xs text-gray-300 lg:inline">Unassigned</span>
@@ -1910,6 +1960,219 @@ function SortableIssueRow({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function TagEpicReleaseDialog({
+  epic,
+  projectId,
+  canManage,
+  onClose,
+}: {
+  epic: Issue | null;
+  projectId: number;
+  canManage: boolean;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [version, setVersion] = useState("");
+  const releasesQuery = useQuery({
+    queryKey: ["project-releases", projectId],
+    queryFn: () =>
+      api.get<Array<{ id: number; version: string; status: string; epics: Array<{ id: number }> }>>(
+        `/projects/${projectId}/releases`,
+      ),
+    enabled: Boolean(epic),
+  });
+
+  useEffect(() => {
+    setVersion("");
+  }, [epic?.id]);
+
+  const releases = releasesQuery.data ?? [];
+  const linked = epic
+    ? releases.filter((item) => item.epics.some((linkedEpic) => linkedEpic.id === epic.id))
+    : [];
+  const candidates = epic
+    ? releases.filter(
+        (item) =>
+          item.status !== "released" &&
+          item.status !== "archived" &&
+          !item.epics.some((linkedEpic) => linkedEpic.id === epic.id),
+      )
+    : [];
+
+  const linkMutation = useMutation({
+    mutationFn: (releaseId: number) => {
+      if (!epic) throw new Error("No epic");
+      return api.post(`/projects/${projectId}/releases/${releaseId}/epics`, { epic_id: epic.id });
+    },
+    onSuccess: async (_data, releaseId) => {
+      await queryClient.invalidateQueries({ queryKey: ["project-releases", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["project-release", projectId, releaseId] });
+      toast.success("Epic tagged to the release");
+      onClose();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const createMutation = useMutation({
+    mutationFn: () => {
+      if (!epic) throw new Error("No epic");
+      return api.post(`/projects/${projectId}/releases`, {
+        version: version.trim(),
+        epic_ids: [epic.id],
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["project-releases", projectId] });
+      toast.success(`Release ${version.trim()} created and tagged`);
+      setVersion("");
+      onClose();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const unlinkMutation = useMutation({
+    mutationFn: (releaseId: number) => {
+      if (!epic) throw new Error("No epic");
+      return api.delete(`/projects/${projectId}/releases/${releaseId}/epics/${epic.id}`);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["project-releases", projectId] });
+      toast.success("Epic removed from the release");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  if (!epic) return null;
+
+  const busy = linkMutation.isPending || createMutation.isPending || unlinkMutation.isPending;
+
+  return (
+    <Backdrop isOpen={Boolean(epic)} onOpenChange={(open) => (!open ? onClose() : null)}>
+      <Modal>
+        <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]">
+          <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
+            <div>
+              <h3 className="text-base font-semibold text-gray-900">Tag release</h3>
+              <p className="mt-0.5 text-xs text-gray-500">
+                Link this epic to a software version. Stories and tasks under it come along.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100"
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="space-y-4 px-5 py-4">
+            <div className="rounded-lg border border-violet-100 bg-violet-50/60 px-3 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-500">Epic</p>
+              <p className="mt-0.5 text-sm font-medium text-gray-900">{epic.title}</p>
+              <p className="font-mono text-[11px] text-gray-400">{epic.key}</p>
+            </div>
+
+            {releasesQuery.isLoading ? (
+              <p className="text-xs text-gray-400">Loading releases…</p>
+            ) : (
+              <>
+                {linked.length > 0 ? (
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                      Tagged on
+                    </p>
+                    <ul className="space-y-1">
+                      {linked.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 px-3 py-2 text-sm"
+                        >
+                          <span>
+                            <span className="font-medium text-gray-900">{item.version}</span>
+                            <span className="ml-2 text-[11px] capitalize text-gray-400">
+                              {item.status.replace(/_/g, " ")}
+                            </span>
+                          </span>
+                          {canManage ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => unlinkMutation.mutate(item.id)}
+                              className="text-xs font-medium text-rose-600 hover:underline disabled:opacity-50"
+                            >
+                              Remove
+                            </button>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-400">This epic is not tagged to a release yet.</p>
+                )}
+
+                {canManage ? (
+                  <>
+                    {candidates.length > 0 ? (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                          Tag onto an existing release
+                        </p>
+                        <ul className="space-y-1">
+                          {candidates.map((item) => (
+                            <li key={item.id}>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => linkMutation.mutate(item.id)}
+                                className="flex w-full items-center justify-between rounded-lg border border-gray-100 px-3 py-2 text-left text-sm hover:border-primary/30 hover:bg-primary/[0.03] disabled:opacity-50"
+                              >
+                                <span className="font-medium text-gray-900">{item.version}</span>
+                                <span className="text-[11px] capitalize text-gray-400">
+                                  {item.status.replace(/_/g, " ")}
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+
+                    <form
+                      className="space-y-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (!version.trim()) return;
+                        createMutation.mutate();
+                      }}
+                    >
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                        Or create a new release
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          value={version}
+                          onChange={(event) => setVersion(event.target.value)}
+                          placeholder="v4"
+                          className="h-10 min-w-0 flex-1 rounded-lg border border-gray-200 px-3 text-sm outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
+                        />
+                        <Button type="submit" disabled={busy || !version.trim()}>
+                          {createMutation.isPending ? "Creating…" : "Create and tag"}
+                        </Button>
+                      </div>
+                    </form>
+                  </>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+      </Modal>
+    </Backdrop>
   );
 }
 
@@ -2024,7 +2287,7 @@ function CreateIssueDialog({
   const [parentStoryId, setParentStoryId] = useState<number | null>(null);
   const [parentEpicId, setParentEpicId] = useState<number | null>(null);
   const [sprintId, setSprintId] = useState<number | null>(defaults.sprintId);
-  const [assigneeId, setAssigneeId] = useState<number | null>(null);
+  const [assigneeIds, setAssigneeIds] = useState<number[]>([]);
   const [priority, setPriority] = useState<IssuePriority>("P2");
   const [storyPoints, setStoryPoints] = useState<string>("");
   const [estimateDays, setEstimateDays] = useState<string>("");
@@ -2069,7 +2332,7 @@ function CreateIssueDialog({
       setParentEpicId(null);
     }
     setSprintId(defaults.sprintId);
-    setAssigneeId(null);
+    setAssigneeIds([]);
     setPriority("P2");
     setStoryPoints("");
     setEstimateDays("");
@@ -2126,7 +2389,7 @@ function CreateIssueDialog({
       parent_id: number | null;
       sprint_id: number | null;
       priority: IssuePriority;
-      assignee_id: number | null;
+      assignee_ids: number[];
       story_points: number | null;
       estimate_days: number | null;
       severity: BugSeverity | null;
@@ -2146,7 +2409,7 @@ function CreateIssueDialog({
         parent_id: type === "epic" ? null : parentId,
         sprint_id: type === "task" || type === "bug" ? sprintId : null,
         priority,
-        assignee_id: assigneeId,
+        assignee_ids: assigneeIds,
         story_points:
           type === "story"
             ? storyPoints === ""
@@ -2190,7 +2453,7 @@ function CreateIssueDialog({
     parentId: null as number | null,
     sprintId: null as number | null,
     priority: "P2" as IssuePriority,
-    assigneeId: null as number | null,
+    assigneeIds: [] as number[],
     storyPoints: "",
     estimateDays: "",
     severity: "medium" as BugSeverity,
@@ -2206,7 +2469,7 @@ function CreateIssueDialog({
     parentId,
     sprintId,
     priority,
-    assigneeId,
+    assigneeIds,
     storyPoints,
     estimateDays,
     severity,
@@ -2261,7 +2524,7 @@ function CreateIssueDialog({
       setAssigneeIndex: async (index: number) => {
         const team = membersRef.current;
         if (team[index]) {
-          setAssigneeId(team[index].id);
+          setAssigneeIds([team[index].id]);
         }
         await flashField('[data-tour="issues-create-assignee"]');
       },
@@ -2302,7 +2565,7 @@ function CreateIssueDialog({
             parent_id: snap.type === "epic" ? null : snap.parentId,
             sprint_id: snap.type === "task" || snap.type === "bug" ? snap.sprintId : null,
             priority: snap.priority,
-            assignee_id: snap.assigneeId,
+            assignee_ids: snap.assigneeIds,
             story_points:
               snap.type === "story"
                 ? snap.storyPoints === ""
@@ -2558,13 +2821,13 @@ function CreateIssueDialog({
                 <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
                   {type === "task" || type === "bug" ? (
                     <>
-                      Assignee <span className="text-rose-500">*</span>
+                      Assignees <span className="text-rose-500">*</span>
                     </>
                   ) : (
-                    "Owner"
+                    "Owners"
                   )}
                 </p>
-                <MemberSelect members={members} value={assigneeId} onChange={setAssigneeId} />
+                <MemberSelect members={members} value={assigneeIds} onChange={setAssigneeIds} />
               </div>
               <div data-tour="issues-create-priority">
                 <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
@@ -2738,7 +3001,7 @@ function CreateIssueDialog({
               disabled={
                 !title.trim() ||
                 createMutation.isPending ||
-                ((type === "task" || type === "bug") && assigneeId == null) ||
+                ((type === "task" || type === "bug") && assigneeIds.length === 0) ||
                 (type === "story" && parentEpicId == null) ||
                 (type === "task" && parentStoryId == null) ||
                 (type === "bug" && parentStoryId == null && parentEpicId == null)
@@ -2772,12 +3035,15 @@ function CreateIssueTrigger({
   onClick,
   tourId,
   className,
+  visible = true,
 }: {
   label?: string;
   onClick: () => void;
   tourId?: string;
   className?: string;
+  visible?: boolean;
 }) {
+  if (!visible) return null;
   return (
     <button
       type="button"
@@ -2801,7 +3067,9 @@ function IssueDetailDrawer({
   sprints,
   epics,
   stories,
+  canManage = true,
   onClose,
+  onTagEpic,
   onOpenIssue,
   onChanged,
   onDeleted,
@@ -2812,7 +3080,9 @@ function IssueDetailDrawer({
   sprints: Sprint[];
   epics: Issue[];
   stories: Issue[];
+  canManage?: boolean;
   onClose: () => void;
+  onTagEpic?: (epic: Issue) => void;
   onOpenIssue?: (id: number) => void;
   onChanged: () => void;
   onDeleted: () => void;
@@ -2838,13 +3108,37 @@ function IssueDetailDrawer({
   const saveMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
       api.patch<Issue>(`/projects/${projectId}/issues/${issueId}`, body),
-    onSuccess: () => {
-      toast.success("Issue updated");
+    onSuccess: (_data, body) => {
+      toast.success(
+        body.status === "in_review"
+          ? "Sent to In review"
+          : body.status === "done"
+            ? "Issue closed"
+            : "Issue updated",
+      );
       query.refetch();
       onChanged();
     },
     onError: (error: Error) => toast.error(error.message),
   });
+
+  const isAssignee = Boolean(user && issue && issueAssigneeIds(issue).includes(user.id));
+  const canWork = canManage || isAssignee;
+
+  function saveField(body: Record<string, unknown>) {
+    if (canManage) {
+      saveMutation.mutate(body);
+      return;
+    }
+    if (!canWork) return;
+    const keys = Object.keys(body);
+    if (!keys.every((key) => key === "status")) return;
+    if (body.status === "done" || issue?.status === "done") {
+      toast.error("Only the team lead can close or reopen this issue");
+      return;
+    }
+    saveMutation.mutate(body);
+  }
 
   const commentMutation = useMutation({
     mutationFn: () =>
@@ -2884,7 +3178,17 @@ function IssueDetailDrawer({
             ) : null}
           </div>
           <div className="flex items-center gap-1">
-            {issue ? (
+            {issue && issue.type === "epic" && onTagEpic ? (
+              <button
+                type="button"
+                title="Tag release"
+                onClick={() => onTagEpic(issue)}
+                className="rounded-md p-1.5 text-gray-400 hover:bg-violet-50 hover:text-violet-700"
+              >
+                <Tag className="h-4 w-4" />
+              </button>
+            ) : null}
+            {issue && canManage ? (
               <button
                 type="button"
                 title="Delete"
@@ -2913,7 +3217,7 @@ function IssueDetailDrawer({
               className="w-full border-0 text-lg font-semibold text-gray-900 outline-none focus:ring-0"
               onBlur={(e) => {
                 const value = e.target.value.trim();
-                if (value && value !== issue.title) saveMutation.mutate({ title: value });
+                if (value && value !== issue.title) saveField({ title: value });
               }}
             />
 
@@ -2930,7 +3234,7 @@ function IssueDetailDrawer({
                   <PillSelect
                     value={issue.type}
                     options={TYPE_META.map((t) => ({ value: t.type, label: t.label }))}
-                    onChange={(type) => saveMutation.mutate({ type })}
+                    onChange={(type) => saveField({ type })}
                     renderValue={(t) => (
                       <span
                         className={cn(
@@ -2948,8 +3252,12 @@ function IssueDetailDrawer({
                   <p className="mb-1 text-[11px] text-gray-400">Status</p>
                   <PillSelect
                     value={issue.status}
-                    options={BOARD_COLUMNS.map((c) => ({ value: c.status, label: c.label }))}
-                    onChange={(status) => saveMutation.mutate({ status })}
+                    options={BOARD_COLUMNS.filter((c) => {
+                      if (canManage) return true;
+                      if (issue.status === "done") return c.status === "done";
+                      return c.status !== "done";
+                    }).map((c) => ({ value: c.status, label: c.label }))}
+                    onChange={(status) => saveField({ status })}
                     renderValue={(s) => (
                       <span
                         className={cn(
@@ -2974,7 +3282,7 @@ function IssueDetailDrawer({
                       label: p,
                       hint: PRIORITY_META[p].hint,
                     }))}
-                    onChange={(p) => saveMutation.mutate({ priority: p })}
+                    onChange={(p) => saveField({ priority: p })}
                     renderValue={(p) => (
                       <span className="inline-flex items-center gap-2.5">
                         <PriorityBadge priority={p} large />
@@ -2992,7 +3300,7 @@ function IssueDetailDrawer({
                       <button
                         key={color}
                         type="button"
-                        onClick={() => saveMutation.mutate({ epic_color: color })}
+                        onClick={() => saveField({ epic_color: color })}
                         className={cn(
                           "h-7 w-7 rounded-full ring-offset-2",
                           (issue.epic_color || EPIC_COLORS[0]) === color
@@ -3011,16 +3319,22 @@ function IssueDetailDrawer({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <p className="mb-1.5 text-[11px] text-gray-400">
-                    {issue.type === "task" || issue.type === "bug" ? "Assignee" : "Owner"}
+                    {issue.type === "task" || issue.type === "bug" ? "Assignees" : "Owners"}
                   </p>
                   <MemberSelect
                     members={members}
-                    value={issue.assignee_id}
-                    onChange={(id) =>
-                      id == null
-                        ? saveMutation.mutate({ clear_assignee: true })
-                        : saveMutation.mutate({ assignee_id: id })
-                    }
+                    value={issueAssigneeIds(issue)}
+                    onChange={(ids) => {
+                      if ((issue.type === "task" || issue.type === "bug") && ids.length === 0) {
+                        toast.error("Tasks and bugs need at least one assignee");
+                        return;
+                      }
+                      if (ids.length === 0) {
+                        saveField({ clear_assignee: true });
+                        return;
+                      }
+                      saveField({ assignee_ids: ids });
+                    }}
                   />
                 </div>
                 <div>
@@ -3043,8 +3357,8 @@ function IssueDetailDrawer({
                         value={issue.sprint_id ?? ""}
                         onChange={(e) => {
                           const raw = e.target.value;
-                          if (!raw) saveMutation.mutate({ clear_sprint: true });
-                          else saveMutation.mutate({ sprint_id: Number(raw) });
+                          if (!raw) saveField({ clear_sprint: true });
+                          else saveField({ sprint_id: Number(raw) });
                         }}
                         className="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm"
                       >
@@ -3070,8 +3384,8 @@ function IssueDetailDrawer({
                           }
                           onChange={(id) =>
                             id == null
-                              ? saveMutation.mutate({ clear_parent: true })
-                              : saveMutation.mutate({ parent_id: id })
+                              ? saveField({ clear_parent: true })
+                              : saveField({ parent_id: id })
                           }
                         />
                       </div>
@@ -3094,12 +3408,12 @@ function IssueDetailDrawer({
                                     ? issue.parent_id
                                     : null;
                                 if (directEpic) {
-                                  saveMutation.mutate({ parent_id: directEpic });
+                                  saveField({ parent_id: directEpic });
                                 } else {
-                                  saveMutation.mutate({ clear_parent: true });
+                                  saveField({ clear_parent: true });
                                 }
                               } else {
-                                saveMutation.mutate({ parent_id: id });
+                                saveField({ parent_id: id });
                               }
                             }}
                           />
@@ -3133,8 +3447,8 @@ function IssueDetailDrawer({
                               }
                               onChange={(id) =>
                                 id == null
-                                  ? saveMutation.mutate({ clear_parent: true })
-                                  : saveMutation.mutate({ parent_id: id })
+                                  ? saveField({ clear_parent: true })
+                                  : saveField({ parent_id: id })
                               }
                               emptyLabel="No parent epic"
                             />
@@ -3154,7 +3468,7 @@ function IssueDetailDrawer({
                       onBlur={(e) => {
                         const value = e.target.value === "" ? null : Number(e.target.value);
                         if (value !== issue.story_points) {
-                          saveMutation.mutate({ story_points: value });
+                          saveField({ story_points: value });
                         }
                       }}
                     />
@@ -3164,12 +3478,12 @@ function IssueDetailDrawer({
                   <DateField
                     label="Start"
                     value={issue.start_date}
-                    onChange={(d) => saveMutation.mutate({ start_date: d })}
+                    onChange={(d) => saveField({ start_date: d })}
                   />
                   <DateField
                     label="Due"
                     value={issue.due_date}
-                    onChange={(d) => saveMutation.mutate({ due_date: d })}
+                    onChange={(d) => saveField({ due_date: d })}
                   />
                 </div>
               </div>
@@ -3185,7 +3499,7 @@ function IssueDetailDrawer({
                   className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
                   onBlur={(e) => {
                     if (e.target.value !== (issue.description ?? "")) {
-                      saveMutation.mutate({ description: e.target.value });
+                      saveField({ description: e.target.value });
                     }
                   }}
                 />
@@ -3196,7 +3510,7 @@ function IssueDetailDrawer({
                   value={labels}
                   onChange={(next) => {
                     setLabels(next);
-                    saveMutation.mutate({ labels: next });
+                    saveField({ labels: next });
                   }}
                 />
               </div>
@@ -3218,7 +3532,19 @@ function IssueDetailDrawer({
             <IssueDevelopmentActivity
               projectId={projectId}
               issueId={issueId}
-              canManage={user?.role === "admin" || user?.role === "team_lead"}
+              canLink={canWork}
+              canUnlink={canManage}
+              issueStatus={issue.status}
+              onSendToReview={
+                canWork && issue.status !== "in_review" && issue.status !== "done"
+                  ? () => saveField({ status: "in_review" })
+                  : undefined
+              }
+              onMarkDone={
+                canManage && issue.status === "in_review"
+                  ? () => saveField({ status: "done" })
+                  : undefined
+              }
             />
 
             <Section title="Activity">
@@ -3273,6 +3599,7 @@ function SprintHeader({
   onRefresh,
   displayConfig,
   onDisplayChange,
+  canManage = true,
 }: {
   sprint: Sprint;
   projectId: number;
@@ -3282,6 +3609,7 @@ function SprintHeader({
   onRefresh: () => void;
   displayConfig: SprintListDisplayConfig;
   onDisplayChange: (config: SprintListDisplayConfig) => void;
+  canManage?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -3363,6 +3691,7 @@ function SprintHeader({
           {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           <span className="text-sm font-semibold text-gray-900">{sprint.name}</span>
         </button>
+        {canManage ? (
         <button
           type="button"
           onClick={() => setEditOpen(true)}
@@ -3371,7 +3700,9 @@ function SprintHeader({
         >
           <Pencil className="h-3.5 w-3.5" />
         </button>
+        ) : null}
         <SprintBadge status={sprint.status} />
+        {canManage ? (
         <button
           type="button"
           onClick={() => setEditOpen(true)}
@@ -3380,13 +3711,19 @@ function SprintHeader({
           {[formatDate(sprint.start_date), formatDate(sprint.end_date)].filter(Boolean).join(" – ") ||
             "No dates — click to set"}
         </button>
+        ) : (
+        <span className="text-xs text-gray-400">
+          {[formatDate(sprint.start_date), formatDate(sprint.end_date)].filter(Boolean).join(" – ") ||
+            "No dates"}
+        </span>
+        )}
         <span className="text-xs text-gray-400">
           {sprint.executable_total != null && sprint.executable_total > 0
             ? `${sprint.executable_done ?? 0}/${sprint.executable_total} done (${sprint.progress_percent ?? 0}%)`
             : `${issueCount} issues`}
         </span>
         <div className="ml-auto flex items-center gap-2">
-          {sprint.status === "planned" ? (
+          {canManage && sprint.status === "planned" ? (
             <span className="relative group" data-tour="issues-start-sprint">
               <Button
                 size="sm"
@@ -3403,7 +3740,7 @@ function SprintHeader({
               ) : null}
             </span>
           ) : null}
-          {sprint.status === "active" ? (
+          {canManage && sprint.status === "active" ? (
             <Button
               size="sm"
               variant="outline"
@@ -3414,6 +3751,7 @@ function SprintHeader({
             </Button>
           ) : null}
           <SprintListDisplayMenu config={displayConfig} onChange={onDisplayChange} />
+          {canManage ? (
           <div ref={menuRef} className="relative">
             <button
               type="button"
@@ -3450,6 +3788,7 @@ function SprintHeader({
               </div>
             ) : null}
           </div>
+          ) : null}
         </div>
       </div>
 
@@ -3531,7 +3870,9 @@ function BacklogView({
   issues,
   sprints,
   members,
+  canManage = true,
   onOpen,
+  onTagEpic,
   onRefresh,
   tourApiRef,
   tourActive = false,
@@ -3540,7 +3881,9 @@ function BacklogView({
   issues: Issue[];
   sprints: Sprint[];
   members: ProjectMember[];
+  canManage?: boolean;
   onOpen: (id: number) => void;
+  onTagEpic?: (epic: Issue) => void;
   onRefresh: () => void;
   tourApiRef?: MutableRefObject<IssuesTourApi | null>;
   tourActive?: boolean;
@@ -3564,6 +3907,24 @@ function BacklogView({
   );
   const createDemoRef = useRef<CreateIssueTourDemo | null>(null);
   const queryClient = useQueryClient();
+  const releasesQuery = useQuery({
+    queryKey: ["project-releases", projectId],
+    queryFn: () =>
+      api.get<Array<{ id: number; version: string; status: string; epics: Array<{ id: number }> }>>(
+        `/projects/${projectId}/releases`,
+      ),
+  });
+  const epicReleaseLabels = useMemo(() => {
+    const map = new Map<number, string[]>();
+    for (const release of releasesQuery.data ?? []) {
+      for (const linked of release.epics ?? []) {
+        const current = map.get(linked.id) ?? [];
+        current.push(release.version);
+        map.set(linked.id, current);
+      }
+    }
+    return map;
+  }, [releasesQuery.data]);
 
   useEffect(() => {
     saveSprintDisplayStore(projectId, displayBySection);
@@ -3997,10 +4358,33 @@ function BacklogView({
                             <span className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900">
                               {epic.title}
                             </span>
+                            {(epicReleaseLabels.get(epic.id) ?? []).map((label) => (
+                              <span
+                                key={label}
+                                className="hidden shrink-0 rounded-md bg-violet-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 sm:inline"
+                                title={`Tagged to ${label}`}
+                              >
+                                {label}
+                              </span>
+                            ))}
                             <div className="hidden w-36 shrink-0 sm:block">
                               <ProgressBar done={done} total={total} percent={pct} />
                             </div>
                           </button>
+                          {onTagEpic ? (
+                            <button
+                              type="button"
+                              title="Tag release"
+                              className="rounded-md p-1.5 text-gray-300 opacity-0 transition hover:bg-violet-50 hover:text-violet-700 group-hover:opacity-100 focus:opacity-100"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onTagEpic(epic);
+                              }}
+                            >
+                              <Tag className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                          {canManage ? (
                           <button
                             type="button"
                             title="Delete epic"
@@ -4012,6 +4396,7 @@ function BacklogView({
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
+                          ) : null}
                         </HierarchyDroppable>
                         {open ? (
                           <HierarchyDroppable
@@ -4041,7 +4426,7 @@ function BacklogView({
                                         hierarchyRef={storyRef}
                                         epicColor={color}
                                         onOpen={onOpen}
-                                        onDelete={setDeleteTarget}
+                                        onDelete={canManage ? setDeleteTarget : undefined}
                                         leading={
                                           <button
                                             type="button"
@@ -4088,11 +4473,12 @@ function BacklogView({
                                                 parentRef={storyRef}
                                                 epicColor={color}
                                                 onOpen={onOpen}
-                                                onDelete={setDeleteTarget}
+                                                onDelete={canManage ? setDeleteTarget : undefined}
                                               />
                                             ))
                                           )}
                                           <CreateIssueTrigger
+            visible={canManage}
                                             label={`Create task under ${storyRef}…`}
                                             className="rounded-md border-gray-200/80 bg-white/70 text-xs"
                                             onClick={() =>
@@ -4119,12 +4505,13 @@ function BacklogView({
                                     )}
                                     epicColor={color}
                                     onOpen={onOpen}
-                                    onDelete={setDeleteTarget}
+                                    onDelete={canManage ? setDeleteTarget : undefined}
                                   />
                                 ))}
                               </div>
                             )}
                             <CreateIssueTrigger
+            visible={canManage}
                               label={`Create story under ${epicRef}…`}
                               className="ml-5 mt-1 rounded-md border-gray-200/80 bg-white/60 text-xs"
                               onClick={() =>
@@ -4142,6 +4529,7 @@ function BacklogView({
                   })
                 )}
                 <CreateIssueTrigger
+            visible={canManage}
                   label="Create epic…"
                   tourId="issues-epics-create"
                   onClick={() => openCreate({ sprintId: null, type: "epic" })}
@@ -4191,6 +4579,7 @@ function BacklogView({
             </div>
           ) : null}
 
+          {canManage ? (
           <div className="flex justify-end">
             <Button
               size="sm"
@@ -4203,6 +4592,7 @@ function BacklogView({
               New sprint
             </Button>
           </div>
+          ) : null}
 
           {openSprints.length === 0 && completedSprints.length === 0 ? (
             <div
@@ -4232,6 +4622,7 @@ function BacklogView({
                     onRefresh={onRefresh}
                     displayConfig={getSectionDisplay(key)}
                     onDisplayChange={(config) => setSectionDisplay(key, config)}
+                    canManage={canManage}
                   />
                   {!collapsed[key] ? (
                     <IssueDropSection sectionId={`sprint-${sprint.id}`} minHeight>
@@ -4245,7 +4636,7 @@ function BacklogView({
                             onOpen={onOpen}
                             epic={resolveEpic(issue, byId)}
                             story={resolveStory(issue, byId)}
-                            onDelete={setDeleteTarget}
+                            onDelete={canManage ? setDeleteTarget : undefined}
                             selected={selectedIssueIds.has(issue.id)}
                             onToggleSelect={toggleIssueSelection}
                             display={getSectionDisplay(key)}
@@ -4253,6 +4644,7 @@ function BacklogView({
                         ))
                       )}
                       <CreateIssueTrigger
+            visible={canManage}
                         onClick={() => openCreate({ sprintId: sprint.id, type: "task" })}
                       />
                     </IssueDropSection>
@@ -4295,7 +4687,7 @@ function BacklogView({
                         onOpen={onOpen}
                         epic={resolveEpic(issue, byId)}
                         story={resolveStory(issue, byId)}
-                        onDelete={setDeleteTarget}
+                        onDelete={canManage ? setDeleteTarget : undefined}
                         selected={selectedIssueIds.has(issue.id)}
                         onToggleSelect={toggleIssueSelection}
                         display={getSectionDisplay("backlog")}
@@ -4303,6 +4695,7 @@ function BacklogView({
                     ))
                   )}
                   <CreateIssueTrigger
+            visible={canManage}
                     onClick={() => openCreate({ sprintId: null, type: "task" })}
                   />
                 </IssueDropSection>
@@ -4350,6 +4743,7 @@ function BacklogView({
                           onRefresh={onRefresh}
                           displayConfig={getSectionDisplay(key)}
                           onDisplayChange={(config) => setSectionDisplay(key, config)}
+                    canManage={canManage}
                         />
                         {!sprintCollapsed ? (
                           <div>
@@ -4363,7 +4757,7 @@ function BacklogView({
                                   onOpen={onOpen}
                                   epic={resolveEpic(issue, byId)}
                                   story={resolveStory(issue, byId)}
-                                  onDelete={setDeleteTarget}
+                                  onDelete={canManage ? setDeleteTarget : undefined}
                                   display={getSectionDisplay(key)}
                                   readOnly
                                 />
@@ -4539,6 +4933,7 @@ function BoardViewFixed({
   issues,
   sprints,
   members,
+  canManage = true,
   onOpen,
   onRefresh,
 }: {
@@ -4546,6 +4941,7 @@ function BoardViewFixed({
   issues: Issue[];
   sprints: Sprint[];
   members: ProjectMember[];
+  canManage?: boolean;
   onOpen: (id: number) => void;
   onRefresh: () => void;
 }) {
@@ -4589,7 +4985,7 @@ function BoardViewFixed({
           return false;
         }
         if (typeFilter && issue.type !== typeFilter) return false;
-        if (assigneeFilter != null && issue.assignee_id !== assigneeFilter) return false;
+        if (assigneeFilter != null && !issueAssigneeIds(issue).includes(assigneeFilter)) return false;
         if (priorityFilter && issue.priority !== priorityFilter) return false;
         return true;
       }),
@@ -4642,6 +5038,12 @@ function BoardViewFixed({
         afterId = overIssue.id;
       }
     } else {
+      setActiveId(null);
+      return;
+    }
+
+    if (!canManage && (status === "done" || activeIssue.status === "done")) {
+      toast.error("Only the team lead can close or reopen issues");
       setActiveId(null);
       return;
     }
@@ -4850,14 +5252,17 @@ export function ProjectIssuesPanel({
   projectId,
   members = [],
   openIssueId = null,
+  canManage = true,
 }: {
   projectId: number;
   members?: ProjectMember[];
   openIssueId?: number | null;
+  canManage?: boolean;
 }) {
   const { user } = useAuth();
   const [view, setView] = useState<"backlog" | "board" | "timeline">("backlog");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [tagEpic, setTagEpic] = useState<Issue | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [tourRun, setTourRun] = useState(false);
   const [tourSeeded, setTourSeeded] = useState(false);
@@ -5015,7 +5420,9 @@ export function ProjectIssuesPanel({
           issues={issues}
           sprints={sprints}
           members={members}
+          canManage={canManage}
           onOpen={setSelectedId}
+          onTagEpic={setTagEpic}
           onRefresh={refresh}
           tourApiRef={tourApiRef}
           tourActive={tourRun}
@@ -5026,6 +5433,7 @@ export function ProjectIssuesPanel({
           issues={issues}
           sprints={sprints}
           members={members}
+          canManage={canManage}
           onOpen={setSelectedId}
           onRefresh={refresh}
         />
@@ -5043,7 +5451,9 @@ export function ProjectIssuesPanel({
           sprints={sprints}
           epics={epics}
           stories={stories}
+          canManage={canManage}
           onClose={() => setSelectedId(null)}
+          onTagEpic={setTagEpic}
           onOpenIssue={setSelectedId}
           onChanged={refresh}
           onDeleted={() => {
@@ -5063,6 +5473,12 @@ export function ProjectIssuesPanel({
         run={tourRun}
         onRunChange={setTourRun}
         tourApiRef={composedTourApiRef}
+      />
+      <TagEpicReleaseDialog
+        epic={tagEpic}
+        projectId={projectId}
+        canManage={canManage}
+        onClose={() => setTagEpic(null)}
       />
     </div>
   );

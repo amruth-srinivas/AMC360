@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    assert_can_manage_project,
     assert_can_manage_report_library,
     assert_project_access,
     get_current_user,
@@ -15,6 +16,7 @@ from app.schemas.common import (
     ReleaseCreate,
     ReleaseDetailRead,
     ReleaseEpicLink,
+    ReleaseFolderBind,
     ReleaseListItemRead,
     ReleaseNotesDraftRead,
     ReleasePublishRequest,
@@ -23,6 +25,7 @@ from app.schemas.common import (
 from app.services.crud import get_required
 from app.services.releases import (
     assert_managed_project,
+    bind_release_folder,
     create_release,
     delete_release,
     draft_release_notes,
@@ -30,6 +33,7 @@ from app.services.releases import (
     link_epic,
     list_releases,
     publish_release,
+    unbind_release_folder,
     unlink_epic,
     update_release,
 )
@@ -66,6 +70,12 @@ async def post_release(
     db: AsyncSession = Depends(get_db),
 ) -> ReleaseDetailRead:
     project = await _load_managed_project(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can create releases",
+    )
     return await create_release(db, project, payload, current_user)
 
 
@@ -89,6 +99,12 @@ async def patch_release(
     db: AsyncSession = Depends(get_db),
 ) -> ReleaseDetailRead:
     project = await _load_managed_project(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can update releases",
+    )
     return await update_release(db, project, release_id, payload, current_user)
 
 
@@ -100,6 +116,12 @@ async def remove_release(
     db: AsyncSession = Depends(get_db),
 ) -> MessageResponse:
     await _load_managed_project(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can delete releases",
+    )
     await delete_release(db, project_id, release_id)
     return MessageResponse(message="Release deleted")
 
@@ -113,6 +135,12 @@ async def post_release_epic(
     db: AsyncSession = Depends(get_db),
 ) -> ReleaseDetailRead:
     project = await _load_managed_project(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can link release epics",
+    )
     return await link_epic(db, project, release_id, payload.epic_id)
 
 
@@ -125,7 +153,50 @@ async def remove_release_epic(
     db: AsyncSession = Depends(get_db),
 ) -> ReleaseDetailRead:
     await _load_managed_project(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can unlink release epics",
+    )
     return await unlink_epic(db, project_id, release_id, epic_id)
+
+
+@router.post("/{release_id}/folder", response_model=ReleaseDetailRead)
+async def post_release_folder(
+    project_id: int,
+    release_id: int,
+    payload: ReleaseFolderBind,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ReleaseDetailRead:
+    project = await _load_managed_project(project_id, current_user, db)
+    try:
+        await assert_can_manage_report_library(project_id, current_user, db)
+    except HTTPException:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the project team lead or an admin can link a Reports folder",
+        ) from None
+    return await bind_release_folder(db, project, release_id, payload, current_user)
+
+
+@router.delete("/{release_id}/folder", response_model=ReleaseDetailRead)
+async def remove_release_folder(
+    project_id: int,
+    release_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ReleaseDetailRead:
+    project = await _load_managed_project(project_id, current_user, db)
+    try:
+        await assert_can_manage_report_library(project_id, current_user, db)
+    except HTTPException:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the project team lead or an admin can unlink a Reports folder",
+        ) from None
+    return await unbind_release_folder(db, project.id, release_id)
 
 
 @router.post("/{release_id}/notes/generate", response_model=ReleaseNotesDraftRead)
@@ -136,6 +207,12 @@ async def generate_release_notes(
     db: AsyncSession = Depends(get_db),
 ) -> ReleaseNotesDraftRead:
     await _load_managed_project(project_id, current_user, db)
+    await assert_can_manage_project(
+        project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can generate release notes",
+    )
     markdown, existing = await draft_release_notes(db, project_id, release_id)
     return ReleaseNotesDraftRead(markdown=markdown, existing_notes=existing)
 

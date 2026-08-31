@@ -103,6 +103,7 @@ export function GitHubIntegrationsPage() {
           </h1>
           <p className="mt-1 text-sm text-on-surface-variant">
             Connect the CHRONOS GitHub App, then enable repositories for Issue development activity.
+            Contents: Read is enough — Chronos never writes tags, releases, or commits to GitHub.
           </p>
         </div>
         <Button

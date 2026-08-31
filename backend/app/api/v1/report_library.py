@@ -308,6 +308,7 @@ async def upload_completed_report(
     db: AsyncSession = Depends(get_db),
 ) -> ProjectReportDocumentRead:
     await assert_project_access(project_id, current_user, db)
+    await assert_can_manage_report_library(project_id, current_user, db)
     project = await get_required(db, Project, project_id)
     row = await _get_type_for_project(db, project_id, type_id)
 

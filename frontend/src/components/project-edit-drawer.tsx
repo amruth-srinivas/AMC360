@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { motion } from "framer-motion";
-import { Building2, Briefcase, FolderKanban, Hash, Mail, MapPin, Pencil, Phone, Plus, Trash2, User, X } from "lucide-react";
+import { Building2, Briefcase, FolderKanban, Github, Hash, Mail, MapPin, Pencil, Phone, Plus, Trash2, User, X } from "lucide-react";
 import { useEffect } from "react";
 import { Controller, useFieldArray, useForm, type FieldErrors } from "react-hook-form";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import {
   type ProjectFormValues,
 } from "../lib/project-form";
 import { api } from "../lib/api";
+import type { GitHubRepository } from "./github-types";
 import { Button } from "./ui/button";
 import { FormField, IconInput } from "./ui/form-field";
 import { Select, Textarea } from "./ui/input";
@@ -36,6 +37,12 @@ export function ProjectEditDrawer({
         Array<{ id: number; name: string; role: string; email: string; designation: string | null }>
       >("/users/directory"),
     enabled: open,
+  });
+  const githubRepos = useQuery({
+    queryKey: ["github-repositories", "enabled"],
+    queryFn: () => api.get<GitHubRepository[]>("/github/repositories?enabled=true"),
+    enabled: open,
+    retry: false,
   });
 
   const form = useForm<ProjectFormValues>({
@@ -201,6 +208,49 @@ export function ProjectEditDrawer({
                     />
                   </FormField>
                 </div>
+                <FormField
+                  className="sm:col-span-2"
+                  label="GitHub"
+                  error={form.formState.errors.github_url?.message}
+                  icon={Github}
+                >
+                  <Controller
+                    control={form.control}
+                    name="github_url"
+                    render={({ field }) => (
+                      <IconInput
+                        className="font-mono !rounded-md !py-1.5 !pr-3 text-sm"
+                        placeholder="https://github.com/org/repo or org/repo"
+                        {...field}
+                      />
+                    )}
+                  />
+                </FormField>
+                {(githubRepos.data ?? []).length > 0 ? (
+                  <FormField className="sm:col-span-2" label="Connected repository">
+                    <Select
+                      className="min-h-11 !rounded-md !px-3 !py-1.5 text-sm"
+                      value={String(form.watch("github_repository_id") ?? "")}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        if (!value) {
+                          form.setValue("github_repository_id", undefined);
+                          return;
+                        }
+                        const repo = (githubRepos.data ?? []).find((item) => String(item.id) === value);
+                        form.setValue("github_repository_id", Number(value));
+                        if (repo?.html_url) form.setValue("github_url", repo.html_url);
+                      }}
+                    >
+                      <option value="">Use the GitHub URL above</option>
+                      {(githubRepos.data ?? []).map((repo) => (
+                        <option key={repo.id} value={repo.id}>
+                          {repo.full_name}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                ) : null}
                 {form.watch("status") === "active" ? (
                   <p className="text-xs leading-relaxed text-gray-500">
                     Active projects include project management — Epics, Stories, Sprints, and the Issues tab.

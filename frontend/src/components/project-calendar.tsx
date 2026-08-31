@@ -4,7 +4,7 @@ import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction"
 import timeGridPlugin from "@fullcalendar/timegrid";
 import type { EventClickArg, EventDropArg } from "@fullcalendar/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, FileText, Flag, Link2, Pencil, Plus, Settings2, Trash2, Upload, X } from "lucide-react";
+import { Check, Download, FileText, Flag, Link2, PanelRight, Pencil, Plus, Settings2, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -56,6 +56,7 @@ export type ProjectCalendarEvent = {
   milestones?: Array<{ id: string; title: string; done: boolean; created_at?: string }>;
   final_reports?: FinalReport[];
   owner_id?: number;
+  attendees?: Array<{ user_id: number; name: string; accepted_at?: string | null }>;
   created_at?: string;
   updated_at?: string;
 };
@@ -153,6 +154,7 @@ type EventFormState = {
   description: string;
   milestones: EventMilestone[];
   new_milestone: string;
+  attendee_ids: number[];
 };
 
 function pad(n: number) {
@@ -212,6 +214,7 @@ function emptyForm(date?: Date, types?: ProjectEventType[]): EventFormState {
     description: "",
     milestones: [],
     new_milestone: "",
+    attendee_ids: [],
   };
 }
 
@@ -228,7 +231,53 @@ function milestonesComplete(milestones: EventMilestone[]) {
   return milestones.every((item) => item.done);
 }
 
-export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
+function EventSummaryCard({
+  event,
+  onOpen,
+}: {
+  event: ProjectCalendarEvent;
+  onOpen: () => void;
+}) {
+  const start = toDateInputValue(event.start_at || event.due_date);
+  const end = toDateInputValue(event.end_at || event.due_date);
+  const milestoneTotal = event.milestones?.length ?? 0;
+  const milestoneDone = event.milestones?.filter((item) => item.done).length ?? 0;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-start gap-3 rounded-lg border border-border-soft bg-canvas px-3 py-3 text-left transition hover:border-line hover:bg-panel"
+    >
+      <span
+        className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
+        style={{ backgroundColor: event.color || "#4C4CE0" }}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold text-ink">{event.title}</span>
+        <span className="mt-0.5 block text-xs text-ink-dim">
+          {formatLabel(event.type)} · {start}
+          {end !== start ? ` → ${end}` : ""}
+        </span>
+        {milestoneTotal > 0 ? (
+          <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-faint">
+            <Flag className="h-3 w-3" />
+            {milestoneDone}/{milestoneTotal} milestones
+          </span>
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
+export function ProjectCalendarPanel({
+  projectId,
+  canManage = true,
+  members = [],
+}: {
+  projectId: number;
+  canManage?: boolean;
+  members?: Array<{ id: number; name: string; email?: string | null }>;
+}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const eventsQuery = useQuery({
@@ -243,6 +292,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
 
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [typesModalOpen, setTypesModalOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectCalendarEvent | null>(null);
   const [form, setForm] = useState<EventFormState>(emptyForm());
   const [typeDraft, setTypeDraft] = useState<TypeDraft>(emptyTypeDraft());
@@ -259,6 +309,13 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
 
   const events = eventsQuery.data ?? [];
   const eventTypes = typesQuery.data ?? [];
+  const summaryEvents = useMemo(
+    () =>
+      events
+        .slice()
+        .sort((a, b) => +new Date(a.start_at || a.due_date) - +new Date(b.start_at || b.due_date)),
+    [events],
+  );
   const allMilestonesDone = milestonesComplete(form.milestones);
   const canUploadFinalReports = Boolean(editing) && form.status === "done" && allMilestonesDone;
 
@@ -285,8 +342,12 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
   );
 
   function openCreate(date?: Date) {
+    if (!canManage) return;
     setEditing(null);
-    setForm(emptyForm(date, eventTypes));
+    setForm({
+      ...emptyForm(date, eventTypes),
+      attendee_ids: members.map((item) => item.id),
+    });
     setEventModalOpen(true);
   }
 
@@ -312,6 +373,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
         created_at: item.created_at,
       })),
       new_milestone: "",
+      attendee_ids: (event.attendees ?? []).map((item) => item.user_id),
     });
     setEventModalOpen(true);
   }
@@ -372,6 +434,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
         description: form.description.trim() || null,
         is_milestone: form.milestones.length > 0,
         milestones: form.milestones,
+        attendee_ids: form.attendee_ids,
         updates: [],
       };
 
@@ -411,6 +474,17 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
       await queryClient.invalidateQueries({ queryKey: ["calendar"] });
       toast.success("Event deleted");
       closeEventModal();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const acceptMutation = useMutation({
+    mutationFn: (id: number) => api.post<ProjectCalendarEvent>(`/calendar/${id}/accept`),
+    onSuccess: async (saved) => {
+      await queryClient.invalidateQueries({ queryKey: ["calendar", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      setEditing(saved);
+      toast.success("Event acceptance confirmed");
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -551,6 +625,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
   });
 
   function handleDateClick(arg: DateClickArg) {
+    if (!canManage) return;
     openCreate(arg.date);
   }
 
@@ -560,6 +635,10 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
   }
 
   function handleEventDrop(arg: EventDropArg) {
+    if (!canManage) {
+      arg.revert();
+      return;
+    }
     const raw = arg.event.extendedProps.raw as ProjectCalendarEvent | undefined;
     const segmentDay = arg.event.extendedProps.day as string | undefined;
     const droppedStart = arg.event.start;
@@ -590,18 +669,28 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
         <div>
           <h3 className="text-sm font-semibold text-gray-900">Project calendar</h3>
           <p className="text-xs text-gray-500">
-            Click a date to schedule · drag events to reschedule · configure types for color coding
+            {canManage
+              ? "Click a date to schedule · drag events to reschedule · configure types for color coding"
+              : "View project events and confirm acceptance when you are assigned"}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setTypesModalOpen(true)}>
-            <Settings2 className="h-3.5 w-3.5" />
-            Configure event types
+          <Button size="sm" variant="outline" onClick={() => setSummaryOpen(true)}>
+            <PanelRight className="h-3.5 w-3.5" />
+            Summary
           </Button>
-          <Button size="sm" onClick={() => openCreate()}>
-            <Plus className="h-3.5 w-3.5" />
-            New event
-          </Button>
+          {canManage ? (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setTypesModalOpen(true)}>
+                <Settings2 className="h-3.5 w-3.5" />
+                Configure event types
+              </Button>
+              <Button size="sm" onClick={() => openCreate()}>
+                <Plus className="h-3.5 w-3.5" />
+                New event
+              </Button>
+            </>
+          ) : null}
         </div>
       </div>
 
@@ -615,8 +704,8 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
             right: "dayGridMonth,timeGridWeek,timeGridDay",
           }}
           height={680}
-          editable
-          selectable
+          editable={canManage}
+          selectable={canManage}
           dayMaxEvents={3}
           nowIndicator
           displayEventTime={false}
@@ -633,41 +722,57 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
         />
       </div>
 
-      {events.length > 0 ? (
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {events
-            .slice()
-            .sort((a, b) => +new Date(a.start_at || a.due_date) - +new Date(b.start_at || b.due_date))
-            .slice(0, 6)
-            .map((event) => (
+      {summaryOpen ? (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <button
+            type="button"
+            aria-label="Close summary"
+            className="absolute inset-0 bg-gray-900/40 backdrop-blur-[1px]"
+            onClick={() => setSummaryOpen(false)}
+          />
+          <aside
+            className="relative flex h-full w-full max-w-md flex-col bg-white shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="calendar-summary-title"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border-soft px-5 py-4">
+              <div>
+                <h2 id="calendar-summary-title" className="text-sm font-semibold text-ink">
+                  Summary
+                </h2>
+                <p className="mt-0.5 text-xs text-ink-dim">
+                  {summaryEvents.length === 0
+                    ? "No events on this project yet"
+                    : `${summaryEvents.length} event${summaryEvents.length === 1 ? "" : "s"}`}
+                </p>
+              </div>
               <button
-                key={event.id}
                 type="button"
-                onClick={() => openEdit(event)}
-                className="flex items-start gap-3 rounded-xl border border-gray-100 px-3 py-3 text-left transition hover:border-primary/20 hover:bg-primary/[0.03]"
+                onClick={() => setSummaryOpen(false)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-faint hover:bg-panel hover:text-ink"
+                aria-label="Close"
               >
-                <span
-                  className="mt-1 h-3 w-3 shrink-0 rounded-full"
-                  style={{ backgroundColor: event.color || "#3758F9" }}
-                />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-gray-900">{event.title}</span>
-                  <span className="mt-0.5 block text-xs text-gray-500">
-                    {formatLabel(event.type)} · {toDateInputValue(event.start_at || event.due_date)}
-                    {toDateInputValue(event.end_at || event.due_date) !==
-                    toDateInputValue(event.start_at || event.due_date)
-                      ? ` → ${toDateInputValue(event.end_at || event.due_date)}`
-                      : ""}
-                  </span>
-                  {(event.milestones?.length ?? 0) > 0 ? (
-                    <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-gray-400">
-                      <Flag className="h-3 w-3" />
-                      {event.milestones!.filter((m) => m.done).length}/{event.milestones!.length} milestones
-                    </span>
-                  ) : null}
-                </span>
+                <X className="h-4 w-4" />
               </button>
-            ))}
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+              {summaryEvents.length === 0 ? (
+                <p className="py-10 text-center text-sm text-ink-faint">Schedule an event to see it here.</p>
+              ) : (
+                summaryEvents.map((event) => (
+                  <EventSummaryCard
+                    key={event.id}
+                    event={event}
+                    onOpen={() => {
+                      setSummaryOpen(false);
+                      openEdit(event);
+                    }}
+                  />
+                ))
+              )}
+            </div>
+          </aside>
         </div>
       ) : null}
 
@@ -677,10 +782,12 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
             <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
               <div>
                 <h2 className="text-base font-semibold text-gray-900">
-                  {editing ? "Edit event" : "Schedule event"}
+                  {canManage ? (editing ? "Edit event" : "Schedule event") : "Event"}
                 </h2>
                 <p className="text-xs text-gray-500">
-                  Title, start/end, configured type, color, milestones, and meeting link
+                  {canManage
+                    ? "Title, start/end, assigned members, type, milestones, and meeting link"
+                    : "View details and confirm your acceptance if you are assigned"}
                 </p>
               </div>
               <button
@@ -694,6 +801,7 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
             </div>
 
             <div className="space-y-4 overflow-y-auto px-5 py-4">
+              <fieldset disabled={!canManage} className="min-w-0 space-y-4">
               <FormField label="Title">
                 <IconInput
                   value={form.title}
@@ -849,6 +957,46 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                   placeholder="Agenda, deliverables, or context"
                 />
               </FormField>
+
+              <div>
+                <p className="mb-2 text-xs font-medium text-gray-700">Assigned members</p>
+                {members.length === 0 ? (
+                  <p className="text-xs text-gray-400">No project members to assign.</p>
+                ) : (
+                  <ul className="max-h-40 space-y-1 overflow-y-auto rounded-lg border border-gray-100 p-2">
+                    {members.map((member) => {
+                      const checked = form.attendee_ids.includes(member.id);
+                      const accepted = (editing?.attendees ?? []).find(
+                        (item) => item.user_id === member.id,
+                      )?.accepted_at;
+                      return (
+                        <li key={member.id}>
+                          <label className="flex items-center gap-2 rounded-md px-1.5 py-1 text-sm text-gray-700 hover:bg-gray-50">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setForm((current) => ({
+                                  ...current,
+                                  attendee_ids: checked
+                                    ? current.attendee_ids.filter((id) => id !== member.id)
+                                    : [...current.attendee_ids, member.id],
+                                }))
+                              }
+                            />
+                            <span className="min-w-0 flex-1 truncate">{member.name}</span>
+                            {checked ? (
+                              <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400">
+                                {accepted ? "Accepted" : "Pending"}
+                              </span>
+                            ) : null}
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
 
               <div>
                 <div className="mb-2 flex items-center justify-between gap-2">
@@ -1024,10 +1172,11 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                   </div>
                 )}
               </div>
+              </fieldset>
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-5 py-3">
-              {editing ? (
+              {canManage && editing ? (
                 <Button
                   size="sm"
                   variant="destructive"
@@ -1042,8 +1191,9 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
               )}
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={closeEventModal}>
-                  Cancel
+                  {canManage ? "Cancel" : "Close"}
                 </Button>
+                {canManage ? (
                 <Button
                   size="sm"
                   disabled={
@@ -1057,6 +1207,30 @@ export function ProjectCalendarPanel({ projectId }: { projectId: number }) {
                 >
                   {saveMutation.isPending ? "Saving..." : editing ? "Save changes" : "Create event"}
                 </Button>
+                ) : editing &&
+                  user &&
+                  (editing.attendees ?? []).some((item) => item.user_id === user.id) &&
+                  !(editing.attendees ?? []).some(
+                    (item) => item.user_id === user.id && item.accepted_at,
+                  ) ? (
+                <Button
+                  size="sm"
+                  disabled={acceptMutation.isPending}
+                  onClick={() => acceptMutation.mutate(editing.id)}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {acceptMutation.isPending ? "Confirming…" : "Confirm acceptance"}
+                </Button>
+                ) : editing &&
+                  user &&
+                  (editing.attendees ?? []).some(
+                    (item) => item.user_id === user.id && item.accepted_at,
+                  ) ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                    <Check className="h-3.5 w-3.5" />
+                    Accepted
+                  </span>
+                ) : null}
               </div>
             </div>
           </div>

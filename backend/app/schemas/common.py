@@ -147,6 +147,8 @@ class ProjectBase(BaseModel):
     rpo_target: str | None = None
     is_managed_project: bool = False
     member_ids: list[int] = []
+    github_url: str | None = None
+    github_repository_id: int | None = None
 
 
 class ProjectCreate(ProjectBase):
@@ -168,6 +170,9 @@ class ProjectUpdate(BaseModel):
     rpo_target: str | None = None
     is_managed_project: bool | None = None
     member_ids: list[int] | None = None
+    github_url: str | None = None
+    github_repository_id: int | None = None
+    clear_github: bool = False
     amc_terms_object_key: str | None = None
     amc_terms_filename: str | None = None
 
@@ -203,6 +208,9 @@ class ProjectRead(ORMModel):
     rto_target: str | None
     rpo_target: str | None
     is_managed_project: bool = False
+    github_url: str | None = None
+    github_repository_id: int | None = None
+    github_repository_full_name: str | None = None
     created_at: datetime
     member_ids: list[int] = []
     members: list[ProjectUserSummary] = []
@@ -484,7 +492,7 @@ class CalendarEventBase(BaseModel):
 
 
 class CalendarEventCreate(CalendarEventBase):
-    pass
+    attendee_ids: list[int] = []
 
 
 class CalendarEventUpdate(BaseModel):
@@ -505,6 +513,13 @@ class CalendarEventUpdate(BaseModel):
     milestones: list[dict[str, Any]] | None = None
     final_reports: list[dict[str, Any]] | None = None
     recurrence_rule: str | None = None
+    attendee_ids: list[int] | None = None
+
+
+class CalendarEventAttendeeRead(BaseModel):
+    user_id: int
+    name: str
+    accepted_at: datetime | None = None
 
 
 class CalendarEventRead(ORMModel):
@@ -526,6 +541,7 @@ class CalendarEventRead(ORMModel):
     milestones: list[dict[str, Any]] = []
     final_reports: list[dict[str, Any]] = []
     recurrence_rule: str | None = None
+    attendees: list[CalendarEventAttendeeRead] = []
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -819,6 +835,15 @@ class ReleaseUpdate(BaseModel):
     description: str | None = None
     release_notes: str | None = None
     status: ReleaseStatus | None = None
+    github_repository_id: int | None = None
+    git_ref: str | None = Field(default=None, max_length=255)
+    clear_github_repository: bool = False
+
+
+class ReleaseFolderBind(BaseModel):
+    report_folder_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=150)
+    parent_id: int | None = None
 
 
 class ReleaseEpicRead(BaseModel):
@@ -839,9 +864,49 @@ class ReleaseIssueRollupRead(BaseModel):
     type: IssueType
     status: IssueStatus
     labels: list[str] = []
+    parent_id: int | None = None
     epic_id: int
     epic_title: str
     epic_key: str
+
+
+class ReleaseHierarchyNode(BaseModel):
+    id: int
+    key: str
+    title: str
+    type: IssueType
+    status: IssueStatus
+    labels: list[str] = []
+    parent_id: int | None = None
+    epic_color: str | None = None
+    child_count: int = 0
+    child_done_count: int = 0
+    progress_percent: int = 0
+    children: list["ReleaseHierarchyNode"] = Field(default_factory=list)
+
+
+class ReleaseGitRepositoryOption(BaseModel):
+    id: int
+    full_name: str
+    html_url: str
+    default_branch: str | None = None
+
+
+class ReleaseGitRead(BaseModel):
+    repository_id: int | None = None
+    repository_full_name: str | None = None
+    repository_html_url: str | None = None
+    ref: str | None = None
+    sha: str | None = None
+    title: str | None = None
+    author_name: str | None = None
+    html_url: str | None = None
+    tag: str | None = None
+    tag_url: str | None = None
+    tagged: bool = False
+    message: str | None = None
+    branches: list["GitHubBranchRead"] = Field(default_factory=list)
+    repositories: list[ReleaseGitRepositoryOption] = Field(default_factory=list)
 
 
 class ReleaseDocumentRead(BaseModel):
@@ -870,6 +935,14 @@ class ReleaseListItemRead(ORMModel):
     document_count: int = 0
     report_folder_id: int | None = None
     report_folder_name: str | None = None
+    github_repository_id: int | None = None
+    git_repository_full_name: str | None = None
+    git_ref: str | None = None
+    git_tag: str | None = None
+    git_sha: str | None = None
+    git_commit_title: str | None = None
+    git_commit_url: str | None = None
+    git_tag_url: str | None = None
     epics: list[ReleaseEpicRead] = []
 
 
@@ -877,6 +950,8 @@ class ReleaseDetailRead(ReleaseListItemRead):
     release_notes: str | None = None
     status_history: list[dict[str, Any]] = []
     issues: list[ReleaseIssueRollupRead] = []
+    hierarchy: list[ReleaseHierarchyNode] = []
+    git: ReleaseGitRead | None = None
     documents: list[ReleaseDocumentRead] = []
 
 
@@ -998,3 +1073,6 @@ TokenResponse.model_rebuild()
 IssueRead.model_rebuild()
 TimelineIssueRead.model_rebuild()
 DevelopmentActivityRead.model_rebuild()
+ReleaseHierarchyNode.model_rebuild()
+ReleaseGitRead.model_rebuild()
+ReleaseDetailRead.model_rebuild()
