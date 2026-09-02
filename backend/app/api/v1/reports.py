@@ -10,6 +10,7 @@ from app.services.crud import (
     create_report_submission,
     decide_generic_approval,
     decide_report,
+    get_project_team_lead_ids,
     get_required,
     submit_report_for_approval,
 )
@@ -55,7 +56,8 @@ async def submit_report(
 ) -> ReportSubmissionRead:
     submission = await get_required(db, ReportSubmission, submission_id)
     project = await get_required(db, Project, submission.project_id)
-    approver_id = project.team_lead_id
+    lead_ids = await get_project_team_lead_ids(db, project.id)
+    approver_id = lead_ids[0] if lead_ids else project.team_lead_id
     if current_user.role == RoleEnum.ADMIN and approver_id is None:
         approver_id = current_user.id
     if approver_id is None:

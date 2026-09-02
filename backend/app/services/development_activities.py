@@ -60,6 +60,10 @@ async def list_activities(db: AsyncSession, issue: Issue) -> list[DevelopmentAct
     return [to_activity_read(row, repos.get(row.github_repository_id) if row.github_repository_id else None) for row in rows]
 
 
+def existing_commit_shas(values: list[str]) -> set[str]:
+    return {sha.lower() for sha in values if sha}
+
+
 async def link_commits(
     db: AsyncSession,
     issue: Issue,
@@ -81,17 +85,18 @@ async def link_commits(
 
     ordered = normalize_shas(shas)
     selected_ref = validate_git_ref(ref) if ref else repo.default_branch
-    existing = {
-        row.external_id.lower()
-        for row in (
-            await db.execute(
-                select(DevelopmentActivity.external_id).where(
-                    DevelopmentActivity.issue_id == issue.id,
-                    DevelopmentActivity.type == DevelopmentActivityType.COMMIT,
+    existing = existing_commit_shas(
+        list(
+            (
+                await db.execute(
+                    select(DevelopmentActivity.external_id).where(
+                        DevelopmentActivity.issue_id == issue.id,
+                        DevelopmentActivity.type == DevelopmentActivityType.COMMIT,
+                    )
                 )
-            )
-        ).scalars().all()
-    }
+            ).scalars().all()
+        )
+    )
 
     created: list[DevelopmentActivity] = []
     for sha in ordered:

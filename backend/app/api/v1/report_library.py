@@ -11,6 +11,7 @@ from app.api.deps import (
     assert_can_manage_report_library,
     assert_project_access,
     get_current_user,
+    user_is_project_lead,
 )
 from app.core.db import get_db
 from app.models.entities import Project, ProjectReportDocument, ProjectReportType, RoleEnum, User
@@ -373,7 +374,7 @@ async def update_completed_report(
     project = await get_required(db, Project, project_id)
     can_edit = (
         current_user.role == RoleEnum.ADMIN
-        or project.team_lead_id == current_user.id
+        or await user_is_project_lead(db, project_id, current_user.id)
         or document.uploaded_by == current_user.id
     )
     if not can_edit:
@@ -486,7 +487,7 @@ async def delete_completed_report(
     project = await get_required(db, Project, project_id)
     can_delete = (
         current_user.role == RoleEnum.ADMIN
-        or project.team_lead_id == current_user.id
+        or await user_is_project_lead(db, project_id, current_user.id)
         or document.uploaded_by == current_user.id
     )
     if not can_delete:

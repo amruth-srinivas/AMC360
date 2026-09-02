@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
     BugSeverity,
+    DevelopmentActivity,
+    DevelopmentActivityType,
     Issue,
     IssueAssignee,
     IssueComment,
@@ -322,6 +324,20 @@ def _rollup_dates(
     return start, due
 
 
+async def issue_commit_count_map(db: AsyncSession, issue_ids: list[int]) -> dict[int, int]:
+    if not issue_ids:
+        return {}
+    result = await db.execute(
+        select(DevelopmentActivity.issue_id, func.count(DevelopmentActivity.id))
+        .where(
+            DevelopmentActivity.issue_id.in_(issue_ids),
+            DevelopmentActivity.type == DevelopmentActivityType.COMMIT,
+        )
+        .group_by(DevelopmentActivity.issue_id)
+    )
+    return {issue_id: int(count) for issue_id, count in result.all()}
+
+
 async def to_issue_read(
     db: AsyncSession,
     issue: Issue,
@@ -332,6 +348,7 @@ async def to_issue_read(
     assignee_map: dict[int, list[int]] | None = None,
     dependency_map: dict[int, list[int]] | None = None,
     progress_map: dict[int, tuple[int, int, int]] | None = None,
+    commit_count_map: dict[int, int] | None = None,
 ) -> IssueRead:
     if assignee_map is None:
         assignee_map = await issue_assignee_map(db, [issue.id])
@@ -396,6 +413,13 @@ async def to_issue_read(
             child_ids.update(uids)
         child_names = {**(names or {}), **(await user_names(db, child_ids - set(names or {})))}
         child_progress = compute_progress_metrics(kids) if kids else {}
+        kid_ids = [kid.id for kid in kids]
+        if commit_count_map is None:
+            commit_count_map = await issue_commit_count_map(db, [issue.id, *kid_ids])
+        else:
+            missing_ids = [iid for iid in kid_ids if iid not in commit_count_map]
+            if missing_ids:
+                commit_count_map = {**commit_count_map, **(await issue_commit_count_map(db, missing_ids))}
         children = [
             await to_issue_read(
                 db,
@@ -403,9 +427,12 @@ async def to_issue_read(
                 names=child_names,
                 assignee_map=child_assignee_map,
                 progress_map=child_progress,
+                commit_count_map=commit_count_map,
             )
             for kid in kids
         ]
+    elif commit_count_map is None:
+        commit_count_map = await issue_commit_count_map(db, [issue.id])
 
     dependency_map = dependency_map if dependency_map is not None else await issue_dependency_map(
         db, [issue.id]
@@ -471,6 +498,7 @@ async def to_issue_read(
         child_count=child_count,
         child_done_count=child_done,
         progress_percent=progress_percent,
+        commit_count=(commit_count_map or {}).get(issue.id, 0),
     )
 
 
@@ -956,6 +984,7 @@ async def board_for_sprint(
         name_ids.update(uids)
     names = await user_names(db, name_ids)
     dependency_map = await issue_dependency_map(db, [row.id for row in rows])
+    commit_count_map = await issue_commit_count_map(db, [row.id for row in rows])
     buckets: dict[IssueStatus, list[IssueRead]] = {status: [] for status in BOARD_STATUS_ORDER}
     for row in rows:
         if row.type == IssueType.EPIC:
@@ -963,13 +992,23 @@ async def board_for_sprint(
         if row.status not in buckets:
             buckets[IssueStatus.TODO].append(
                 await to_issue_read(
-                    db, row, names=names, assignee_map=assignee_map, dependency_map=dependency_map
+                    db,
+                    row,
+                    names=names,
+                    assignee_map=assignee_map,
+                    dependency_map=dependency_map,
+                    commit_count_map=commit_count_map,
                 )
             )
             continue
         buckets[row.status].append(
             await to_issue_read(
-                db, row, names=names, assignee_map=assignee_map, dependency_map=dependency_map
+                db,
+                row,
+                names=names,
+                assignee_map=assignee_map,
+                dependency_map=dependency_map,
+                commit_count_map=commit_count_map,
             )
         )
     return BoardRead(

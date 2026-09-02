@@ -117,7 +117,12 @@ const LoginDitherBackground = lazy(() =>
   })),
 );
 import { ProjectEditDrawer } from "../components/project-edit-drawer";
-import { githubDisplayLabel } from "../lib/project-form";
+import {
+  githubDisplayLabel,
+  isProjectLead,
+  projectLeadIds,
+  projectLeads,
+} from "../lib/project-form";
 
 type ContactPerson = {
   name: string;
@@ -176,6 +181,8 @@ type Project = {
   amc_terms_url: string | null;
   team_lead_id: number | null;
   team_lead?: ProjectUserSummary | null;
+  team_lead_ids?: number[];
+  team_leads?: ProjectUserSummary[];
   is_managed_project?: boolean;
   member_ids: number[];
   members?: ProjectUserSummary[];
@@ -270,6 +277,7 @@ const projectSchema = z
     company_address: z.string().min(1, "Company address is required"),
     status: z.enum(["active", "on_hold", "completed", "cancelled"]),
     team_lead_id: z.number().optional(),
+    team_lead_ids: z.array(z.number()),
     member_ids: z.array(z.number()),
     contact_persons: z.array(contactPersonSchema),
     github_url: z.string().max(500).optional().or(z.literal("")),
@@ -844,8 +852,9 @@ export function ProjectDetailPage() {
   } | null>(null);
 
   const project = (projects.data ?? []).find((item) => item.id === projectId);
-  const teamLead = project?.team_lead ?? null;
-  const members = (project?.members ?? []).filter((member) => member.id !== project?.team_lead_id);
+  const teamLeads = project ? projectLeads(project) : [];
+  const leadIdSet = new Set(project ? projectLeadIds(project) : []);
+  const members = (project?.members ?? []).filter((member) => !leadIdSet.has(member.id));
   const contacts = (project?.contact_persons ?? []).filter((person) => person.name?.trim());
   const documents = project?.documents ?? [];
 
@@ -858,7 +867,7 @@ export function ProjectDetailPage() {
     0,
   );
   const canManageReports =
-    user?.role === "admin" || Boolean(project?.team_lead_id && project.team_lead_id === user?.id);
+    user?.role === "admin" || Boolean(project && isProjectLead(project, user?.id));
   const reportIds = new Set(projectReports.map((item) => item.id));
   const ticketIds = new Set(projectTickets.map((item) => item.id));
   const projectApprovals = (approvals.data ?? []).filter((item) => {
@@ -882,7 +891,7 @@ export function ProjectDetailPage() {
   const canEnableProjectManagement = user?.role === "admin" && !project?.is_managed_project;
   const canEditProject =
     user?.role === "admin" ||
-    (user?.role === "team_lead" && project?.team_lead_id === user.id);
+    (user?.role === "team_lead" && Boolean(project && isProjectLead(project, user.id)));
   const hasProjectManagement =
     Boolean(project?.is_managed_project) || project?.status === "active";
   const showReleasesTab = Boolean(project?.is_managed_project);
@@ -1211,17 +1220,23 @@ export function ProjectDetailPage() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                  <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-gray-400">Team lead</p>
-                  {teamLead ? (
-                    <div className="flex items-center gap-3">
-                      <UserAvatar name={teamLead.name} size="md" />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-gray-900">{teamLead.name}</p>
-                        <p className="truncate text-xs text-gray-500">{teamLead.designation || teamLead.email}</p>
-                        <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                          Lead
-                        </span>
-                      </div>
+                  <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    Team leads ({teamLeads.length})
+                  </p>
+                  {teamLeads.length > 0 ? (
+                    <div className="space-y-3">
+                      {teamLeads.map((lead) => (
+                        <div key={lead.id} className="flex items-center gap-3">
+                          <UserAvatar name={lead.name} size="md" />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-gray-900">{lead.name}</p>
+                            <p className="truncate text-xs text-gray-500">{lead.designation || lead.email}</p>
+                            <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                              Lead
+                            </span>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   ) : (
                     <p className="text-sm text-gray-400">Unassigned</p>
@@ -1330,8 +1345,8 @@ export function ProjectDetailPage() {
               canManage={canManageReports}
               openIssueId={issuesFocusId}
               members={[
-                ...(project.team_lead ? [project.team_lead] : []),
-                ...((project.members ?? []).filter((m) => m.id !== project.team_lead_id)),
+                ...projectLeads(project),
+                ...((project.members ?? []).filter((m) => !projectLeadIds(project).includes(m.id))),
               ]}
             />
           </div>
@@ -1365,8 +1380,8 @@ export function ProjectDetailPage() {
             projectId={projectId}
             canManage={canManageReports}
             members={[
-              ...(project?.team_lead ? [project.team_lead] : []),
-              ...((project?.members ?? []).filter((m) => m.id !== project?.team_lead_id)),
+              ...(project ? projectLeads(project) : []),
+              ...((project?.members ?? []).filter((m) => !(project && projectLeadIds(project).includes(m.id)))),
             ]}
           />
         ) : null}
@@ -2482,6 +2497,7 @@ export function AdminProjectsPage() {
       company_address: "",
       status: "active",
       team_lead_id: undefined,
+      team_lead_ids: [],
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
       github_url: "",
@@ -2493,7 +2509,7 @@ export function AdminProjectsPage() {
     name: "contact_persons",
   });
 
-  const watchedLeadId = form.watch("team_lead_id");
+  const watchedLeadIds = form.watch("team_lead_ids") ?? [];
   const watchedMemberIds = form.watch("member_ids") ?? [];
 
   const leadCandidates = (users.data ?? []).filter(
@@ -2511,6 +2527,7 @@ export function AdminProjectsPage() {
       company_address: "",
       status: "active",
       team_lead_id: undefined,
+      team_lead_ids: [],
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
       github_url: "",
@@ -2529,7 +2546,8 @@ export function AdminProjectsPage() {
 
   function openEditForm(project: Project) {
     setEditingProject(project);
-    const leadId = project.team_lead_id ?? undefined;
+    const leadIds = projectLeadIds(project);
+    const leadSet = new Set(leadIds);
     form.reset({
       project_no: project.project_no,
       name: project.name,
@@ -2538,8 +2556,9 @@ export function AdminProjectsPage() {
       details: project.details ?? "",
       company_address: project.company_address ?? "",
       status: project.status,
-      team_lead_id: leadId,
-      member_ids: (project.member_ids ?? []).filter((id) => id !== leadId),
+      team_lead_id: leadIds[0],
+      team_lead_ids: leadIds,
+      member_ids: (project.member_ids ?? []).filter((id) => !leadSet.has(id)),
       contact_persons:
         project.contact_persons?.length > 0
           ? project.contact_persons.map((person) => ({
@@ -2582,18 +2601,20 @@ export function AdminProjectsPage() {
     data.append("company_address", values.company_address);
     data.append("status", values.status);
 
-    const memberIds = Array.from(
+    const leadIds = Array.from(
       new Set([
-        ...(values.member_ids ?? []),
+        ...(values.team_lead_ids ?? []),
         ...(values.team_lead_id ? [values.team_lead_id] : []),
       ]),
     );
+    const memberIds = Array.from(new Set([...(values.member_ids ?? []), ...leadIds]));
 
-    if (values.team_lead_id) {
-      data.append("team_lead_id", String(values.team_lead_id));
+    if (leadIds[0]) {
+      data.append("team_lead_id", String(leadIds[0]));
     } else {
       data.append("team_lead_id", "");
     }
+    data.append("team_lead_ids", JSON.stringify(leadIds));
     data.append("member_ids", JSON.stringify(memberIds));
     data.append("contact_persons", JSON.stringify(contactPersons));
     data.append("github_url", values.github_url?.trim() ?? "");
@@ -3016,67 +3037,50 @@ export function AdminProjectsPage() {
                   <div className="grid gap-3 lg:grid-cols-2">
                     <div className="grid gap-1">
                       <div className="flex h-5 items-center justify-between">
-                        <p className="text-xs font-medium text-gray-700">Team lead</p>
+                        <p className="text-xs font-medium text-gray-700">Team leads</p>
                         <span className="text-[11px] text-gray-400">
-                          {watchedLeadId ? "1 selected" : "Optional"}
+                          {watchedLeadIds.length ? `${watchedLeadIds.length} selected` : "Optional"}
                         </span>
                       </div>
-                      <Controller
-                        control={form.control}
-                        name="team_lead_id"
-                        render={({ field }) => (
-                          <div className="max-h-44 space-y-0.5 overflow-y-auto rounded-md border border-gray-200 bg-white p-1">
-                            <label
-                              className={`flex min-h-10 cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors ${
-                                !field.value ? "bg-primary-light" : "hover:bg-gray-50"
-                              }`}
-                            >
-                              <input
-                                type="radio"
-                                name="project-team-lead"
-                                className="h-3.5 w-3.5 border-gray-300 text-primary focus:ring-primary"
-                                checked={!field.value}
-                                onChange={() => field.onChange(undefined)}
-                              />
-                              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[10px] font-semibold text-gray-500">
-                                —
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-medium text-gray-900">Unassigned</p>
-                                <p className="truncate text-[11px] text-gray-500">No lead selected</p>
-                              </div>
-                            </label>
-                            {leadCandidates.map((user) => {
-                              const checked = field.value === user.id;
-                              return (
-                                <label
-                                  key={user.id}
-                                  className={`flex min-h-10 cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors ${
-                                    checked ? "bg-primary-light" : "hover:bg-gray-50"
-                                  }`}
-                                >
-                                  <input
-                                    type="radio"
-                                    name="project-team-lead"
-                                    className="h-3.5 w-3.5 border-gray-300 text-primary focus:ring-primary"
-                                    checked={checked}
-                                    onChange={() => field.onChange(user.id)}
-                                  />
-                                  <UserAvatar name={user.name} />
-                                  <div className="min-w-0 flex-1">
-                                    <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
-                                    <p className="truncate text-[11px] text-gray-500">
-                                      {user.designation || user.email}
-                                    </p>
-                                  </div>
-                                </label>
-                              );
-                            })}
-                          </div>
+                      <div className="max-h-44 space-y-0.5 overflow-y-auto rounded-md border border-gray-200 bg-white p-1">
+                        {leadCandidates.length === 0 ? (
+                          <p className="px-2 py-2 text-xs text-gray-400">No team leads available.</p>
+                        ) : (
+                          leadCandidates.map((user) => {
+                            const checked = watchedLeadIds.includes(user.id);
+                            return (
+                              <label
+                                key={user.id}
+                                className={`flex min-h-10 cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors ${
+                                  checked ? "bg-primary-light" : "hover:bg-gray-50"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="h-3.5 w-3.5 rounded border-gray-300 text-primary focus:ring-primary"
+                                  checked={checked}
+                                  onChange={(event) => {
+                                    const next = event.target.checked
+                                      ? [...watchedLeadIds, user.id]
+                                      : watchedLeadIds.filter((id) => id !== user.id);
+                                    form.setValue("team_lead_ids", next, { shouldDirty: true });
+                                    form.setValue("team_lead_id", next[0], { shouldDirty: true });
+                                  }}
+                                />
+                                <UserAvatar name={user.name} />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
+                                  <p className="truncate text-[11px] text-gray-500">
+                                    {user.designation || user.email}
+                                  </p>
+                                </div>
+                              </label>
+                            );
+                          })
                         )}
-                      />
-                      {form.formState.errors.team_lead_id?.message ? (
-                        <p className="text-[11px] text-danger">{form.formState.errors.team_lead_id.message}</p>
+                      </div>
+                      {form.formState.errors.team_lead_ids?.message ? (
+                        <p className="text-[11px] text-danger">{form.formState.errors.team_lead_ids.message}</p>
                       ) : null}
                     </div>
 
@@ -3121,8 +3125,8 @@ export function AdminProjectsPage() {
                           })
                         )}
                       </div>
-                      {watchedLeadId ? (
-                        <p className="text-[11px] text-gray-500">Team lead is included automatically.</p>
+                      {watchedLeadIds.length > 0 ? (
+                        <p className="text-[11px] text-gray-500">Team leads are included automatically.</p>
                       ) : (
                         <p className="text-[11px] text-transparent">.</p>
                       )}

@@ -15,6 +15,7 @@ from jose import jwt as jose_jwt
 
 from app.api.deps import assert_can_manage_github
 from app.models.entities import RoleEnum
+from app.services.development_activities import existing_commit_shas
 from app.services.github import (
     _raise_for_github,
     build_app_jwt,
@@ -166,6 +167,11 @@ def test_normalize_shas_dedupes_and_rejects_invalid():
     assert exc.value.status_code == 400
     with pytest.raises(HTTPException):
         normalize_shas([])
+
+
+def test_existing_commit_shas_from_column_values():
+    assert existing_commit_shas(["Abc1234", "def5678", "Abc1234", ""]) == {"abc1234", "def5678"}
+    assert existing_commit_shas([]) == set()
 
 
 def test_normalize_shas_caps_batch_size():

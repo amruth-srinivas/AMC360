@@ -142,6 +142,7 @@ class ProjectBase(BaseModel):
     company_address: str | None = None
     status: ProjectStatus = ProjectStatus.ACTIVE
     team_lead_id: int | None = None
+    team_lead_ids: list[int] = []
     backup_policy_json: dict[str, Any] = {}
     rto_target: str | None = None
     rpo_target: str | None = None
@@ -165,6 +166,7 @@ class ProjectUpdate(BaseModel):
     company_address: str | None = None
     status: ProjectStatus | None = None
     team_lead_id: int | None = None
+    team_lead_ids: list[int] | None = None
     backup_policy_json: dict[str, Any] | None = None
     rto_target: str | None = None
     rpo_target: str | None = None
@@ -204,6 +206,8 @@ class ProjectRead(ORMModel):
     amc_terms_url: str | None = None
     team_lead_id: int | None
     team_lead: ProjectUserSummary | None = None
+    team_lead_ids: list[int] = []
+    team_leads: list[ProjectUserSummary] = []
     backup_policy_json: dict[str, Any]
     rto_target: str | None
     rpo_target: str | None
@@ -776,6 +780,7 @@ class IssueRead(ORMModel):
     child_count: int = 0
     child_done_count: int = 0
     progress_percent: int = 0
+    commit_count: int = 0
 
 
 class BoardColumnRead(BaseModel):

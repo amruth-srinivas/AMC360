@@ -284,6 +284,15 @@ class ProjectMember(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
 
 
+class ProjectTeamLead(Base):
+    __tablename__ = "project_team_leads"
+    __table_args__ = (UniqueConstraint("project_id", "user_id", name="uq_project_team_lead"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+
+
 class ProjectDocument(Base):
     __tablename__ = "project_documents"
 

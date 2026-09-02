@@ -62,6 +62,9 @@ export function IssueDevelopmentActivity({
       api.delete(`/projects/${projectId}/issues/${issueId}/development-activities/${activityId}`),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["issue-dev-activity", projectId, issueId] });
+      await queryClient.invalidateQueries({ queryKey: ["project-issues", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["issue", projectId, issueId] });
+      await queryClient.invalidateQueries({ queryKey: ["project-board", projectId] });
       toast.success("Commit unlinked");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -250,6 +253,9 @@ function LinkActivityModal({
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["issue-dev-activity", projectId, issueId] });
+      await queryClient.invalidateQueries({ queryKey: ["project-issues", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["issue", projectId, issueId] });
+      await queryClient.invalidateQueries({ queryKey: ["project-board", projectId] });
       if (moveToReview && onSendToReview) onSendToReview();
       toast.success("Commits linked");
       onClose();

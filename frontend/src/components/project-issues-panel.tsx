@@ -31,6 +31,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  GitCommitHorizontal,
   GripVertical,
   LayoutList,
   MoreHorizontal,
@@ -127,6 +128,7 @@ export type Issue = {
   child_count: number;
   child_done_count: number;
   progress_percent?: number;
+  commit_count?: number;
   created_at?: string;
   updated_at?: string;
   children?: Issue[];
@@ -393,6 +395,19 @@ function IssueStatusPill({ status }: { status: IssueStatus }) {
   return (
     <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium", meta.className)}>
       {meta.label}
+    </span>
+  );
+}
+
+function GitLinkBadge({ count }: { count?: number }) {
+  if (!count) return null;
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700"
+      title={`${count} linked GitHub ${count === 1 ? "commit" : "commits"}`}
+    >
+      <GitCommitHorizontal className="h-3 w-3" />
+      {count}
     </span>
   );
 }
@@ -1530,10 +1545,17 @@ function EpicTreeIssueRow({
             className={cn(
               "min-w-0 flex-1 truncate",
               tier === "story" ? "font-medium text-gray-900" : "text-gray-800",
+              issue.status === "done" && "text-gray-400",
             )}
           >
             {issue.title}
           </span>
+          {tier !== "story" ? (
+            <span className="shrink-0">
+              <IssueStatusPill status={issue.status} />
+            </span>
+          ) : null}
+          {tier !== "story" ? <GitLinkBadge count={issue.commit_count} /> : null}
           {showProgress ? (
             <span className="hidden shrink-0 sm:block">
               <ProgressBar
@@ -1876,6 +1898,7 @@ function SortableIssueRow({
             <IssueStatusPill status={issue.status} />
           </span>
         ) : null}
+        <GitLinkBadge count={issue.commit_count} />
         {display.parent ? (
           <IssueContextBadges issue={issue} epic={epic} story={story} onOpen={onOpen} />
         ) : null}
@@ -4888,6 +4911,7 @@ function BoardCard({
         >
           {status.label}
         </span>
+        <GitLinkBadge count={issue.commit_count} />
         {issue.estimate_days != null ? (
           <span className="text-[10px] text-gray-500">{issue.estimate_days}d</span>
         ) : issue.story_points != null ? (

@@ -17,6 +17,7 @@ export const projectSchema = z
     company_address: z.string().min(1, "Company address is required"),
     status: z.enum(["active", "on_hold", "completed", "cancelled"]),
     team_lead_id: z.number().optional(),
+    team_lead_ids: z.array(z.number()),
     member_ids: z.array(z.number()),
     contact_persons: z.array(contactPersonSchema),
     github_url: z.string().max(500).optional().or(z.literal("")),
@@ -35,6 +36,13 @@ export const projectSchema = z
 
 export type ProjectFormValues = z.infer<typeof projectSchema>;
 
+export type ProjectLeadSummary = {
+  id: number;
+  name: string;
+  email?: string | null;
+  designation?: string | null;
+};
+
 export type ProjectFormRecord = {
   id: number;
   project_no: string;
@@ -45,6 +53,9 @@ export type ProjectFormRecord = {
   company_address: string | null;
   status: ProjectFormValues["status"];
   team_lead_id: number | null;
+  team_lead?: ProjectLeadSummary | null;
+  team_lead_ids?: number[];
+  team_leads?: ProjectLeadSummary[];
   member_ids: number[];
   contact_persons: Array<{
     name: string;
@@ -56,8 +67,43 @@ export type ProjectFormRecord = {
   github_repository_id?: number | null;
 };
 
+export function projectLeadIds(project: {
+  team_lead_id?: number | null;
+  team_lead_ids?: number[] | null;
+}): number[] {
+  if (project.team_lead_ids && project.team_lead_ids.length > 0) {
+    return project.team_lead_ids;
+  }
+  return project.team_lead_id != null ? [project.team_lead_id] : [];
+}
+
+export function projectLeads<T extends ProjectLeadSummary>(project: {
+  team_lead?: T | null;
+  team_leads?: T[] | null;
+}): T[] {
+  if (project.team_leads && project.team_leads.length > 0) return project.team_leads;
+  return project.team_lead ? [project.team_lead] : [];
+}
+
+export function isProjectLead(
+  project: { team_lead_id?: number | null; team_lead_ids?: number[] | null },
+  userId: number | null | undefined,
+): boolean {
+  if (userId == null) return false;
+  return projectLeadIds(project).includes(userId);
+}
+
+export function formatTeamLeadNames(project: {
+  team_lead?: { name: string } | null;
+  team_leads?: Array<{ name: string }> | null;
+}): string {
+  const names = projectLeads(project).map((lead) => lead.name);
+  return names.length ? names.join(", ") : "Unassigned";
+}
+
 export function projectToFormValues(project: ProjectFormRecord): ProjectFormValues {
-  const leadId = project.team_lead_id ?? undefined;
+  const leadIds = projectLeadIds(project);
+  const leadSet = new Set(leadIds);
   return {
     project_no: project.project_no,
     name: project.name,
@@ -66,8 +112,9 @@ export function projectToFormValues(project: ProjectFormRecord): ProjectFormValu
     details: project.details ?? "",
     company_address: project.company_address ?? "",
     status: project.status,
-    team_lead_id: leadId,
-    member_ids: (project.member_ids ?? []).filter((id) => id !== leadId),
+    team_lead_id: leadIds[0],
+    team_lead_ids: leadIds,
+    member_ids: (project.member_ids ?? []).filter((id) => !leadSet.has(id)),
     contact_persons:
       project.contact_persons?.length > 0
         ? project.contact_persons.map((person) => ({
@@ -101,15 +148,20 @@ export function buildProjectFormData(values: ProjectFormValues) {
   data.append("company_address", values.company_address);
   data.append("status", values.status);
 
-  const memberIds = Array.from(
-    new Set([...(values.member_ids ?? []), ...(values.team_lead_id ? [values.team_lead_id] : [])]),
+  const leadIds = Array.from(
+    new Set([
+      ...(values.team_lead_ids ?? []),
+      ...(values.team_lead_id ? [values.team_lead_id] : []),
+    ]),
   );
+  const memberIds = Array.from(new Set([...(values.member_ids ?? []), ...leadIds]));
 
-  if (values.team_lead_id) {
-    data.append("team_lead_id", String(values.team_lead_id));
+  if (leadIds[0]) {
+    data.append("team_lead_id", String(leadIds[0]));
   } else {
     data.append("team_lead_id", "");
   }
+  data.append("team_lead_ids", JSON.stringify(leadIds));
   data.append("member_ids", JSON.stringify(memberIds));
   data.append("contact_persons", JSON.stringify(contactPersons));
   data.append("github_url", values.github_url?.trim() ?? "");

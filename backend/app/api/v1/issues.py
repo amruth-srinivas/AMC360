@@ -35,6 +35,7 @@ from app.services.issues import (
     expand_issue_ancestors,
     get_issue_for_project,
     issue_assignee_map,
+    issue_commit_count_map,
     list_issues,
     member_forbidden_status_change,
     rank_issue,
@@ -142,9 +143,15 @@ async def get_issues(
     for uids in assignee_map.values():
         name_ids.update(uids)
     names = await user_names(db, name_ids)
+    commit_count_map = await issue_commit_count_map(db, [row.id for row in rows])
     return [
         await to_issue_read(
-            db, row, names=names, assignee_map=assignee_map, progress_map=progress_map
+            db,
+            row,
+            names=names,
+            assignee_map=assignee_map,
+            progress_map=progress_map,
+            commit_count_map=commit_count_map,
         )
         for row in rows
     ]

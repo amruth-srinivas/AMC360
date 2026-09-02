@@ -28,6 +28,7 @@ from app.models.entities import (
     ProjectDocumentCategory,
     ProjectMember,
     ProjectReportDocument,
+    ProjectTeamLead,
     ProjectReportType,
     ProjectStatus,
     RCADocument,
@@ -107,9 +108,41 @@ async def delete_user(db: AsyncSession, user: User) -> None:
     await db.commit()
 
 
+def normalize_team_lead_ids(
+    lead_ids: list[int] | None,
+    lead_id: int | None,
+) -> list[int]:
+    if lead_ids is not None:
+        return list(dict.fromkeys(int(item) for item in lead_ids if item))
+    if lead_id:
+        return [int(lead_id)]
+    return []
+
+
+async def replace_project_team_leads(
+    db: AsyncSession, project_id: int, user_ids: list[int]
+) -> None:
+    await db.execute(delete(ProjectTeamLead).where(ProjectTeamLead.project_id == project_id))
+    for user_id in dict.fromkeys(user_ids):
+        db.add(ProjectTeamLead(project_id=project_id, user_id=user_id))
+
+
+async def get_project_team_lead_ids(db: AsyncSession, project_id: int) -> list[int]:
+    result = await db.execute(
+        select(ProjectTeamLead.user_id).where(ProjectTeamLead.project_id == project_id)
+    )
+    ids = list(result.scalars().all())
+    if ids:
+        return ids
+    project = await db.get(Project, project_id)
+    return [project.team_lead_id] if project and project.team_lead_id else []
+
+
 async def create_project(db: AsyncSession, payload: ProjectCreate) -> Project:
-    data = payload.model_dump(exclude={"member_ids"})
+    lead_ids = normalize_team_lead_ids(payload.team_lead_ids or None, payload.team_lead_id)
+    data = payload.model_dump(exclude={"member_ids", "team_lead_ids"})
     data["contact_persons"] = [person.model_dump() for person in payload.contact_persons]
+    data["team_lead_id"] = lead_ids[0] if lead_ids else None
     if payload.status == ProjectStatus.ACTIVE:
         data["is_managed_project"] = True
     project = Project(**data)
@@ -117,13 +150,16 @@ async def create_project(db: AsyncSession, payload: ProjectCreate) -> Project:
     await db.flush()
     for member_id in payload.member_ids:
         db.add(ProjectMember(project_id=project.id, user_id=member_id))
+    await replace_project_team_leads(db, project.id, lead_ids)
     await db.commit()
     await db.refresh(project)
     return project
 
 
 async def update_project(db: AsyncSession, project: Project, payload: ProjectUpdate) -> Project:
-    updates = payload.model_dump(exclude_unset=True, exclude={"member_ids", "clear_github"})
+    updates = payload.model_dump(
+        exclude_unset=True, exclude={"member_ids", "team_lead_ids", "clear_github"}
+    )
     if "contact_persons" in updates and updates["contact_persons"] is not None:
         updates["contact_persons"] = [
             person if isinstance(person, dict) else person
@@ -137,6 +173,15 @@ async def update_project(db: AsyncSession, project: Project, payload: ProjectUpd
         await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project.id))
         for member_id in payload.member_ids:
             db.add(ProjectMember(project_id=project.id, user_id=member_id))
+    if payload.team_lead_ids is not None or "team_lead_id" in updates:
+        lead_ids = normalize_team_lead_ids(
+            payload.team_lead_ids,
+            updates.get("team_lead_id", project.team_lead_id),
+        )
+        if payload.team_lead_ids is not None:
+            lead_ids = normalize_team_lead_ids(payload.team_lead_ids, None)
+        await replace_project_team_leads(db, project.id, lead_ids)
+        project.team_lead_id = lead_ids[0] if lead_ids else None
     await db.commit()
     await db.refresh(project)
     return project
@@ -259,6 +304,7 @@ async def delete_project(db: AsyncSession, project: Project) -> None:
     await db.execute(delete(RestorationDrill).where(RestorationDrill.project_id == project_id))
     await db.execute(delete(ProjectDocument).where(ProjectDocument.project_id == project_id))
     await db.execute(delete(ProjectMember).where(ProjectMember.project_id == project_id))
+    await db.execute(delete(ProjectTeamLead).where(ProjectTeamLead.project_id == project_id))
 
     await db.delete(project)
     await db.commit()

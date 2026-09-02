@@ -39,7 +39,14 @@ import {
   DialogTitle,
 } from "./tailgrids/core/dialog";
 import { api } from "../lib/api";
-import { buildProjectFormData, githubDisplayLabel, projectSchema, type ProjectFormValues } from "../lib/project-form";
+import {
+  buildProjectFormData,
+  formatTeamLeadNames,
+  githubDisplayLabel,
+  isProjectLead,
+  projectSchema,
+  type ProjectFormValues,
+} from "../lib/project-form";
 import { cn } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
 
@@ -84,6 +91,8 @@ type Project = {
   status: ProjectStatus;
   team_lead_id: number | null;
   team_lead?: ProjectUserSummary | null;
+  team_lead_ids?: number[];
+  team_leads?: ProjectUserSummary[];
   is_managed_project?: boolean;
   member_ids: number[];
   members?: ProjectUserSummary[];
@@ -269,7 +278,7 @@ function ProjectRow({
           ) : null}
         </div>
         <p className="hidden min-w-0 truncate text-sm text-ink lg:block">
-          {project.team_lead?.name ?? "Unassigned"}
+          {formatTeamLeadNames(project)}
         </p>
         <p className="hidden text-sm tabular-nums text-ink-dim lg:block">{meta.members}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2 lg:mt-0">
@@ -383,7 +392,7 @@ function ProjectCard({
         <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-t border-border-soft pt-3 text-xs text-ink-dim">
           <span className="inline-flex items-center gap-1">
             <User className="h-3 w-3" />
-            {project.team_lead?.name ?? "Unassigned"}
+            {formatTeamLeadNames(project)}
           </span>
           <span className="inline-flex items-center gap-1">
             <Users className="h-3 w-3" />
@@ -419,7 +428,7 @@ function canDeleteProject(
 ) {
   if (!user) return false;
   if (user.role === "admin") return true;
-  return user.role === "team_lead" && project.team_lead_id === user.id;
+  return user.role === "team_lead" && isProjectLead(project, user.id);
 }
 
 export function ProjectsPage() {
@@ -459,6 +468,7 @@ export function ProjectsPage() {
       company_address: "",
       status: "active",
       team_lead_id: user?.id,
+      team_lead_ids: user?.id ? [user.id] : [],
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
       github_url: "",
@@ -471,6 +481,10 @@ export function ProjectsPage() {
   });
 
   const watchedMemberIds = form.watch("member_ids") ?? [];
+  const watchedLeadIds = form.watch("team_lead_ids") ?? [];
+  const leadCandidates = (directory.data ?? []).filter(
+    (item) => item.role === "team_lead" || item.role === "admin",
+  );
   const memberCandidates = (directory.data ?? []).filter(
     (item) => item.role === "team_member" || item.role === "team_lead" || item.role === "admin",
   );
@@ -522,7 +536,7 @@ export function ProjectsPage() {
           project.client_name,
           project.customer_name,
           project.details,
-          project.team_lead?.name,
+          formatTeamLeadNames(project),
         ]
           .filter(Boolean)
           .join(" ")
@@ -533,7 +547,7 @@ export function ProjectsPage() {
     return [...list].sort((a, b) => {
       if (sortKey === "client") return a.client_name.localeCompare(b.client_name);
       if (sortKey === "lead") {
-        return (a.team_lead?.name ?? "").localeCompare(b.team_lead?.name ?? "");
+        return formatTeamLeadNames(a).localeCompare(formatTeamLeadNames(b));
       }
       if (sortKey === "status") return a.status.localeCompare(b.status);
       return a.name.localeCompare(b.name);
@@ -562,6 +576,7 @@ export function ProjectsPage() {
       company_address: "",
       status: "active",
       team_lead_id: user?.id,
+      team_lead_ids: user?.id ? [user.id] : [],
       member_ids: [],
       contact_persons: [{ name: "", designation: "", email: "", phone: "" }],
       github_url: "",
@@ -589,8 +604,15 @@ export function ProjectsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (values: ProjectFormValues) => {
-      const leadId = user?.role === "team_lead" ? user.id : values.team_lead_id ?? user?.id;
-      const data = buildProjectFormData({ ...values, team_lead_id: leadId });
+      const leadIds = [...(values.team_lead_ids ?? [])];
+      if (user?.id && (user.role === "team_lead" || leadIds.length === 0) && !leadIds.includes(user.id)) {
+        leadIds.unshift(user.id);
+      }
+      const data = buildProjectFormData({
+        ...values,
+        team_lead_ids: leadIds,
+        team_lead_id: leadIds[0],
+      });
       return api.postForm<Project>("/projects", data);
     },
     onSuccess: async () => {
@@ -871,7 +893,7 @@ export function ProjectsPage() {
                   <h2 className="text-sm font-semibold text-gray-900">Add project</h2>
                   <p className="text-xs text-gray-600">
                     {user?.role === "team_lead"
-                      ? "You’ll be set as team lead for this project."
+                      ? "You’ll be a team lead and can add others."
                       : "Create a client support project and assign the team."}
                   </p>
                 </div>
@@ -946,14 +968,53 @@ export function ProjectsPage() {
                   />
                 </FormField>
 
-                <div className="rounded-lg border border-gray-100 bg-gray-50/70 p-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Team lead</p>
-                  <p className="mt-1 text-sm font-medium text-gray-900">
-                    {user?.name ?? "You"}
-                    <span className="ml-1 text-xs font-normal text-gray-500">
-                      {user?.role === "team_lead" ? "(you)" : "(will be set as lead)"}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Team leads</p>
+                    <span className="text-[11px] text-gray-400">
+                      {watchedLeadIds.length ? `${watchedLeadIds.length} selected` : "Optional"}
                     </span>
-                  </p>
+                  </div>
+                  <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border border-gray-200 p-2">
+                    {directory.isLoading ? (
+                      <p className="px-1 py-2 text-xs text-gray-400">Loading people…</p>
+                    ) : leadCandidates.length === 0 ? (
+                      <p className="px-1 py-2 text-xs text-gray-400">No team leads available.</p>
+                    ) : (
+                      leadCandidates.map((item) => {
+                        const checked = watchedLeadIds.includes(item.id);
+                        const locked = user?.role === "team_lead" && item.id === user.id;
+                        return (
+                          <label
+                            key={item.id}
+                            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-gray-50"
+                          >
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                              checked={checked || locked}
+                              disabled={locked}
+                              onChange={(event) => {
+                                const next = event.target.checked
+                                  ? [...watchedLeadIds, item.id]
+                                  : watchedLeadIds.filter((id) => id !== item.id);
+                                form.setValue("team_lead_ids", next, { shouldDirty: true });
+                                form.setValue("team_lead_id", next[0], { shouldDirty: true });
+                              }}
+                            />
+                            <span className="min-w-0 flex-1 truncate font-medium text-gray-800">
+                              {item.name}
+                            </span>
+                            {item.id === user?.id ? (
+                              <span className="text-[11px] text-gray-400">you</span>
+                            ) : (
+                              <span className="text-[11px] text-gray-400">{item.role.replace(/_/g, " ")}</span>
+                            )}
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-2">

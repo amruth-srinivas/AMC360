@@ -35,6 +35,7 @@ from app.services.crud import (
     delete_calendar_event,
     delete_event_type,
     get_project_member_ids,
+    get_project_team_lead_ids,
     get_required,
     list_event_types,
     update_calendar_event,
@@ -81,9 +82,9 @@ async def _default_attendee_ids(db: AsyncSession, project_id: int | None) -> lis
     if not project_id:
         return []
     ids = list(await get_project_member_ids(db, project_id))
-    project = await db.get(Project, project_id)
-    if project and project.team_lead_id and project.team_lead_id not in ids:
-        ids.append(project.team_lead_id)
+    for lead_id in await get_project_team_lead_ids(db, project_id):
+        if lead_id not in ids:
+            ids.append(lead_id)
     return ids
 
 

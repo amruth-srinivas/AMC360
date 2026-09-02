@@ -56,6 +56,7 @@ export function ProjectEditDrawer({
   });
 
   const watchedMemberIds = form.watch("member_ids") ?? [];
+  const watchedLeadIds = form.watch("team_lead_ids") ?? [];
 
   useEffect(() => {
     if (open) {
@@ -295,28 +296,44 @@ export function ProjectEditDrawer({
               <section className="space-y-4">
                 <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-gray-400">Team</h3>
                 <div className="grid items-start gap-4 lg:grid-cols-2">
-                  <FormField label="Team lead">
-                    <Controller
-                      control={form.control}
-                      name="team_lead_id"
-                      render={({ field }) => (
-                        <Select
-                          className="min-h-11 !rounded-md !px-3 !py-1.5 text-sm"
-                          value={field.value ?? ""}
-                          onChange={(e) =>
-                            field.onChange(e.target.value ? Number(e.target.value) : undefined)
-                          }
-                        >
-                          <option value="">Unassigned</option>
-                          {leadCandidates.map((user) => (
-                            <option key={user.id} value={user.id}>
-                              {user.name}
-                            </option>
-                          ))}
-                        </Select>
+                  <div className="flex min-h-0 flex-col gap-1.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-medium text-gray-700">Team leads</p>
+                      <span className="text-[11px] text-gray-400">
+                        {watchedLeadIds.length ? `${watchedLeadIds.length} selected` : "Optional"}
+                      </span>
+                    </div>
+                    <div className="max-h-40 min-h-[7.5rem] space-y-1 overflow-y-auto rounded-md border border-gray-200 bg-white p-1.5">
+                      {leadCandidates.length === 0 ? (
+                        <p className="px-2 py-3 text-xs text-gray-400">No team leads available</p>
+                      ) : (
+                        leadCandidates.map((user) => {
+                          const checked = watchedLeadIds.includes(user.id);
+                          return (
+                            <label
+                              key={user.id}
+                              className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-gray-50"
+                            >
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...watchedLeadIds, user.id]
+                                    : watchedLeadIds.filter((id) => id !== user.id);
+                                  form.setValue("team_lead_ids", next, { shouldDirty: true });
+                                  form.setValue("team_lead_id", next[0], { shouldDirty: true });
+                                }}
+                              />
+                              <UserAvatar name={user.name} size="sm" />
+                              <span className="min-w-0 truncate text-sm text-gray-800">{user.name}</span>
+                            </label>
+                          );
+                        })
                       )}
-                    />
-                  </FormField>
+                    </div>
+                  </div>
                   <div className="flex min-h-0 flex-col gap-1.5">
                     <p className="text-xs font-medium text-gray-700">Members</p>
                     <div className="max-h-40 min-h-[7.5rem] space-y-1 overflow-y-auto rounded-md border border-gray-200 bg-white p-1.5">

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_roles
+from app.api.deps import get_current_user, require_roles, user_is_project_lead
 from app.core.db import get_db
 from app.core.security import verify_password
 from app.models.entities import (
@@ -32,9 +32,11 @@ from app.services.crud import (
     delete_project,
     delete_project_document,
     get_project_member_ids,
+    get_project_team_lead_ids,
     get_required,
     list_project_documents,
     list_rows,
+    normalize_team_lead_ids,
     update_project,
 )
 from sqlalchemy import select
@@ -67,13 +69,19 @@ def to_user_summary(user: User) -> ProjectUserSummary:
 
 async def to_project_read(db: AsyncSession, project: Project, member_ids: list[int]) -> ProjectRead:
     documents = await list_project_documents(db, project.id)
-    user_ids = list({*(member_ids or []), *([project.team_lead_id] if project.team_lead_id else [])})
+    lead_ids = await get_project_team_lead_ids(db, project.id)
+    user_ids = list({*(member_ids or []), *lead_ids})
     users_by_id: dict[int, User] = {}
     if user_ids:
         result = await db.execute(select(User).where(User.id.in_(user_ids)))
         users_by_id = {user.id: user for user in result.scalars().all()}
 
-    team_lead = users_by_id.get(project.team_lead_id) if project.team_lead_id else None
+    team_leads = [
+        to_user_summary(users_by_id[lead_id])
+        for lead_id in lead_ids
+        if lead_id in users_by_id
+    ]
+    team_lead = team_leads[0] if team_leads else None
     members = [
         to_user_summary(users_by_id[member_id])
         for member_id in member_ids
@@ -84,7 +92,10 @@ async def to_project_read(db: AsyncSession, project: Project, member_ids: list[i
         **project.__dict__,
         "member_ids": member_ids,
         "members": members,
-        "team_lead": to_user_summary(team_lead) if team_lead else None,
+        "team_lead_id": lead_ids[0] if lead_ids else None,
+        "team_lead": team_lead,
+        "team_lead_ids": lead_ids,
+        "team_leads": team_leads,
         "documents": [to_document_read(doc) for doc in documents],
     }
     if project.amc_terms_object_key:
@@ -200,7 +211,8 @@ async def list_projects(
     for row in rows:
         member_ids = await get_project_member_ids(db, row.id)
         if current_user.role != RoleEnum.ADMIN:
-            if current_user.id not in member_ids and row.team_lead_id != current_user.id:
+            lead_ids = await get_project_team_lead_ids(db, row.id)
+            if current_user.id not in member_ids and current_user.id not in lead_ids:
                 continue
         output.append(await to_project_read(db, row, member_ids))
     return output
@@ -216,6 +228,7 @@ async def add_project(
     company_address: str | None = Form(None),
     status: ProjectStatus = Form(ProjectStatus.ACTIVE),
     team_lead_id: str | None = Form(None),
+    team_lead_ids: str | None = Form(None),
     contact_persons: str = Form("[]"),
     member_ids: str = Form("[]"),
     github_url: str | None = Form(None),
@@ -224,15 +237,19 @@ async def add_project(
     current_user: User = Depends(require_roles(RoleEnum.ADMIN, RoleEnum.TEAM_LEAD)),
     db: AsyncSession = Depends(get_db),
 ) -> ProjectRead:
-    lead_id = _optional_int(team_lead_id)
+    lead_ids = normalize_team_lead_ids(
+        _parse_member_ids(team_lead_ids) if team_lead_ids is not None else None,
+        _optional_int(team_lead_id),
+    )
     members = _parse_member_ids(member_ids)
 
-    # Team leads can create projects they own; admins may assign any lead.
-    if current_user.role == RoleEnum.TEAM_LEAD:
-        lead_id = current_user.id
+    # Team leads remain on projects they create; they can also add other leads.
+    if current_user.role == RoleEnum.TEAM_LEAD and current_user.id not in lead_ids:
+        lead_ids = [current_user.id, *lead_ids]
 
-    if lead_id and lead_id not in members:
-        members = [lead_id, *members]
+    for lead_id in lead_ids:
+        if lead_id not in members:
+            members.append(lead_id)
 
     object_key, filename, content_type = await _store_amc_terms(project_no=project_no, upload=amc_terms)
     github_link, github_repo_id = await _bind_github(
@@ -250,7 +267,8 @@ async def add_project(
         contact_persons=_parse_contact_persons(contact_persons),
         company_address=company_address,
         status=status,
-        team_lead_id=lead_id,
+        team_lead_id=lead_ids[0] if lead_ids else None,
+        team_lead_ids=lead_ids,
         is_managed_project=(status == ProjectStatus.ACTIVE),
         member_ids=members,
         github_url=github_link,
@@ -294,6 +312,7 @@ async def edit_project(
     company_address: str | None = Form(None),
     status: ProjectStatus | None = Form(None),
     team_lead_id: str | None = Form(None),
+    team_lead_ids: str | None = Form(None),
     contact_persons: str | None = Form(None),
     member_ids: str | None = Form(None),
     github_url: str | None = Form(None),
@@ -304,7 +323,9 @@ async def edit_project(
 ) -> ProjectRead:
     row = await get_required(db, Project, project_id)
 
-    if current_user.role == RoleEnum.TEAM_LEAD and row.team_lead_id != current_user.id:
+    if current_user.role == RoleEnum.TEAM_LEAD and not await user_is_project_lead(
+        db, project_id, current_user.id
+    ):
         raise HTTPException(status_code=403, detail="You can only edit projects you lead")
 
     updates: dict[str, Any] = {}
@@ -322,17 +343,25 @@ async def edit_project(
         updates["company_address"] = company_address
     if status is not None:
         updates["status"] = status
-    if team_lead_id is not None:
-        if current_user.role == RoleEnum.TEAM_LEAD:
-            updates["team_lead_id"] = current_user.id
-        else:
-            updates["team_lead_id"] = _optional_int(team_lead_id)
+    if team_lead_ids is not None or team_lead_id is not None:
+        lead_ids = normalize_team_lead_ids(
+            _parse_member_ids(team_lead_ids) if team_lead_ids is not None else None,
+            _optional_int(team_lead_id),
+        )
+        if current_user.role == RoleEnum.TEAM_LEAD and current_user.id not in lead_ids:
+            lead_ids = [current_user.id, *lead_ids]
+        updates["team_lead_ids"] = lead_ids
+        updates["team_lead_id"] = lead_ids[0] if lead_ids else None
     if contact_persons is not None:
         updates["contact_persons"] = [
             person.model_dump() for person in _parse_contact_persons(contact_persons)
         ]
     if member_ids is not None:
-        updates["member_ids"] = _parse_member_ids(member_ids)
+        members = _parse_member_ids(member_ids)
+        for lead_id in updates.get("team_lead_ids") or []:
+            if lead_id not in members:
+                members.append(lead_id)
+        updates["member_ids"] = members
     if github_url is not None or github_repository_id is not None:
         github_link, github_repo_id = await _bind_github(
             db,
@@ -399,7 +428,9 @@ async def remove_project(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     row = await get_required(db, Project, project_id)
-    if current_user.role == RoleEnum.TEAM_LEAD and row.team_lead_id != current_user.id:
+    if current_user.role == RoleEnum.TEAM_LEAD and not await user_is_project_lead(
+        db, project_id, current_user.id
+    ):
         raise HTTPException(status_code=403, detail="You can only delete projects you lead")
     documents = await list_project_documents(db, row.id)
     for document in documents:

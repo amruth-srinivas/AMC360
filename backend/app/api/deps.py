@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.models.entities import Project, ProjectMember, RoleEnum, User
+from app.models.entities import Project, ProjectMember, ProjectTeamLead, RoleEnum, User
 
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -56,8 +56,7 @@ async def assert_project_access(
         return
 
     if current_user.role == RoleEnum.TEAM_LEAD:
-        project = await db.get(Project, project_id)
-        if project and project.team_lead_id == current_user.id:
+        if await user_is_project_lead(db, project_id, current_user.id):
             return
 
     membership = await db.execute(
@@ -70,16 +69,28 @@ async def assert_project_access(
         raise HTTPException(status_code=403, detail="Project access denied")
 
 
+async def user_is_project_lead(db: AsyncSession, project_id: int, user_id: int) -> bool:
+    result = await db.execute(
+        select(ProjectTeamLead.id).where(
+            ProjectTeamLead.project_id == project_id,
+            ProjectTeamLead.user_id == user_id,
+        )
+    )
+    if result.scalar_one_or_none() is not None:
+        return True
+    project = await db.get(Project, project_id)
+    return bool(project and project.team_lead_id == user_id)
+
+
 async def is_project_manager(
     project_id: int,
     current_user: User,
     db: AsyncSession,
 ) -> bool:
-    """Admin or this project's assigned team lead."""
+    """Admin or any team lead assigned to this project."""
     if current_user.role == RoleEnum.ADMIN:
         return True
-    project = await db.get(Project, project_id)
-    return bool(project and project.team_lead_id == current_user.id)
+    return await user_is_project_lead(db, project_id, current_user.id)
 
 
 async def assert_can_manage_project(
