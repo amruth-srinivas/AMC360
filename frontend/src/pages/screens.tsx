@@ -251,13 +251,17 @@ const loginSchema = z.object({
 });
 
 const userSchema = z.object({
-  name: z.string().min(2),
-  employee_id: z.string().min(1),
-  email: z.string().email(),
-  phone: z.string().min(10),
-  designation: z.string().min(2),
+  name: z.string().min(2, "Name is required"),
+  employee_id: z.string().min(1, "Employee ID is required"),
+  email: z.string().email("Enter a valid email"),
+  phone: z.string().min(10, "Phone must be at least 10 digits"),
+  designation: z.string().min(2, "Designation is required"),
   role: z.enum(["admin", "team_lead", "team_member"]),
-  password: z.string().min(8).optional(),
+  password: z
+    .string()
+    .refine((value) => value.length === 0 || value.length >= 8, {
+      message: "Password must be at least 8 characters",
+    }),
 });
 
 const contactPersonSchema = z.object({
@@ -1755,6 +1759,7 @@ export function TicketsPage() {
   const queryClient = useQueryClient();
   const tickets = useTickets();
   const projects = useProjects();
+  const [deleteTarget, setDeleteTarget] = useState<TicketRow | null>(null);
   const form = useForm<z.infer<typeof ticketSchema>>({
     resolver: zodResolver(ticketSchema),
     defaultValues: {
@@ -1788,6 +1793,17 @@ export function TicketsPage() {
     onError: (error: Error) => toast.error(error.message),
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (ticketId: number) => api.delete(`/tickets/${ticketId}`),
+    onSuccess: async () => {
+      const number = deleteTarget?.ticket_number ?? deleteTarget?.id;
+      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
+      setDeleteTarget(null);
+      toast.success(number != null ? `Ticket #${number} deleted` : "Ticket deleted");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
   const columns: Array<TicketRow["status"]> = [
     "open",
     "in_progress",
@@ -1797,6 +1813,7 @@ export function TicketsPage() {
   ];
 
   return (
+    <>
     <div>
       <PageHeader
         title="Tickets"
@@ -1867,6 +1884,7 @@ export function TicketsPage() {
                     <TableHeaderCell>Priority</TableHeaderCell>
                     <TableHeaderCell>Status</TableHeaderCell>
                     <TableHeaderCell>Reported</TableHeaderCell>
+                    {canRaise ? <TableHeaderCell className="text-right">Actions</TableHeaderCell> : null}
                   </TableHeaderRow>
                 </TableHead>
                 <TableBody>
@@ -1887,6 +1905,19 @@ export function TicketsPage() {
                         </Badge>
                       </TableCell>
                       <TableCell mono>{formatDate(item.reported_on ?? item.created_at)}</TableCell>
+                      {canRaise ? (
+                        <TableCell className="text-right">
+                          <TableActions>
+                            <TableIconButton
+                              label={`Delete ticket #${item.ticket_number ?? item.id}`}
+                              variant="danger"
+                              onClick={() => setDeleteTarget(item)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </TableIconButton>
+                          </TableActions>
+                        </TableCell>
+                      ) : null}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -1917,13 +1948,58 @@ export function TicketsPage() {
         </div>
       </div>
     </div>
+
+      <Backdrop
+        isOpen={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setDeleteTarget(null);
+        }}
+      >
+        <Modal>
+          <div
+            className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none"
+            role="alertdialog"
+            aria-modal="true"
+          >
+            <h3 className="text-base font-semibold text-gray-900">Delete ticket?</h3>
+            <p className="mt-2 text-sm text-gray-600">
+              Delete{" "}
+              <strong>
+                #{deleteTarget?.ticket_number ?? deleteTarget?.id} · {deleteTarget?.title}
+              </strong>
+              ? This removes the ticket, comments, and attachments. This cannot be undone.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleteMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+              >
+                {deleteMutation.isPending ? "Deleting…" : "Delete ticket"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      </Backdrop>
+    </>
   );
 }
 
 export function TicketDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const ticketId = Number(id);
+  const canDelete = user?.role === "admin" || user?.role === "team_lead";
   const ticket = useQuery({
     queryKey: ["ticket", ticketId],
     queryFn: () => api.get<TicketRow>(`/tickets/${ticketId}`),
@@ -1968,7 +2044,11 @@ export function TicketDetailPage() {
           </div>
         }
       />
-      <TicketDetailPanel ticketId={ticketId} />
+      <TicketDetailPanel
+        ticketId={ticketId}
+        canDelete={canDelete}
+        onDeleted={() => navigate("/tickets")}
+      />
     </div>
   );
 }
@@ -2339,7 +2419,13 @@ export function AdminUsersPage() {
                 </DialogHeader>
               </div>
             </div>
-            <form className="space-y-0" onSubmit={form.handleSubmit(onSubmit)}>
+            <form
+              className="space-y-0"
+              onSubmit={form.handleSubmit(onSubmit, (errors) => {
+                const first = Object.values(errors)[0]?.message;
+                toast.error(first ? String(first) : "Please fix the highlighted fields");
+              })}
+            >
               <DialogBody className="px-5 py-4">
                 <div className="flex flex-col gap-4">
                   <FormField label="Name" error={form.formState.errors.name?.message} icon={User}>
@@ -2413,8 +2499,10 @@ export function AdminUsersPage() {
                 </div>
               </DialogBody>
               <DialogFooter className="border-t border-gray-100 bg-gray-50 px-5 py-3">
-                <Button variant="outline" onClick={closeForm}>Cancel</Button>
-                <Button disabled={isSaving} onClick={() => form.handleSubmit(onSubmit)()}>
+                <Button type="button" variant="outline" onClick={closeForm}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={isSaving}>
                   {isSaving ? "Saving..." : editingUser ? "Save changes" : "Create user"}
                 </Button>
               </DialogFooter>

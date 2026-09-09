@@ -3187,6 +3187,8 @@ function IssueDetailDrawer({
       <aside
         className="flex h-full w-full max-w-none flex-col bg-white shadow-2xl sm:w-1/2"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-gray-500">
@@ -3233,6 +3235,7 @@ function IssueDetailDrawer({
         {query.isLoading || !issue ? (
           <p className="p-5 text-sm text-gray-400">Loading…</p>
         ) : (
+          <>
           <div className="flex-1 space-y-6 overflow-y-auto px-5 py-4">
             <input
               defaultValue={issue.title}
@@ -3315,6 +3318,22 @@ function IssueDetailDrawer({
                   />
                 </div>
               </div>
+              {issue.type === "bug" ? (
+                <div>
+                  <p className="mb-1.5 text-[11px] text-gray-400">Severity</p>
+                  <PillSelect
+                    block
+                    value={issue.severity ?? "medium"}
+                    options={SEVERITY_OPTIONS}
+                    onChange={(s) => saveField({ severity: s })}
+                    renderValue={(s) => (
+                      <Badge variant={s === "critical" || s === "high" ? "danger" : "warning"}>
+                        {SEVERITY_OPTIONS.find((o) => o.value === s)?.label ?? s}
+                      </Badge>
+                    )}
+                  />
+                </div>
+              ) : null}
               {issue.type === "epic" ? (
                 <div>
                   <p className="mb-1.5 text-[11px] text-gray-400">Epic color</p>
@@ -3368,6 +3387,113 @@ function IssueDetailDrawer({
                   </div>
                 </div>
               </div>
+            </Section>
+
+            <Section title="Details">
+              <div>
+                <p className="mb-1.5 text-[11px] text-gray-400">Description</p>
+                <textarea
+                  defaultValue={issue.description ?? ""}
+                  key={`desc-${issue.id}`}
+                  rows={4}
+                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                  onBlur={(e) => {
+                    if (e.target.value !== (issue.description ?? "")) {
+                      saveField({ description: e.target.value });
+                    }
+                  }}
+                />
+              </div>
+              {issue.type === "bug" ? (
+                <>
+                  <div>
+                    <p className="mb-1.5 text-[11px] text-gray-400">Environment</p>
+                    <input
+                      defaultValue={issue.environment ?? ""}
+                      key={`env-${issue.id}-${issue.environment ?? ""}`}
+                      className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
+                      placeholder="e.g. Production, Chrome 120"
+                      onBlur={(e) => {
+                        const value = e.target.value.trim() || null;
+                        if (value !== (issue.environment ?? null)) {
+                          saveField({ environment: value });
+                        }
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <p className="mb-1.5 text-[11px] text-gray-400">Steps to reproduce</p>
+                    <textarea
+                      defaultValue={issue.steps_to_reproduce ?? ""}
+                      key={`repro-${issue.id}`}
+                      rows={4}
+                      className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                      placeholder="1. …"
+                      onBlur={(e) => {
+                        const value = e.target.value.trim() || null;
+                        if (value !== (issue.steps_to_reproduce ?? null)) {
+                          saveField({ steps_to_reproduce: value });
+                        }
+                      }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <p className="mb-1.5 text-[11px] text-gray-400">Expected result</p>
+                      <textarea
+                        defaultValue={issue.expected_result ?? ""}
+                        key={`expected-${issue.id}`}
+                        rows={3}
+                        className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                        onBlur={(e) => {
+                          const value = e.target.value.trim() || null;
+                          if (value !== (issue.expected_result ?? null)) {
+                            saveField({ expected_result: value });
+                          }
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <p className="mb-1.5 text-[11px] text-gray-400">Actual result</p>
+                      <textarea
+                        defaultValue={issue.actual_result ?? ""}
+                        key={`actual-${issue.id}`}
+                        rows={3}
+                        className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
+                        onBlur={(e) => {
+                          const value = e.target.value.trim() || null;
+                          if (value !== (issue.actual_result ?? null)) {
+                            saveField({ actual_result: value });
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : null}
+              <div>
+                <p className="mb-1.5 text-[11px] text-gray-400">Labels</p>
+                <LabelsInput
+                  value={labels}
+                  onChange={(next) => {
+                    setLabels(next);
+                    saveField({ labels: next });
+                  }}
+                />
+              </div>
+              {issue.children && issue.children.length > 0 ? (
+                <div>
+                  <p className="mb-1.5 text-[11px] text-gray-400">Children</p>
+                  <div className="space-y-1 rounded-lg border border-gray-100">
+                    {issue.children.map((child) => (
+                      <div key={child.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                        <TypeIcon type={child.type} />
+                        <span className="truncate">{child.title}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </Section>
 
             <Section title="Planning">
@@ -3512,46 +3638,6 @@ function IssueDetailDrawer({
               </div>
             </Section>
 
-            <Section title="Details">
-              <div>
-                <p className="mb-1.5 text-[11px] text-gray-400">Description</p>
-                <textarea
-                  defaultValue={issue.description ?? ""}
-                  key={`desc-${issue.id}`}
-                  rows={4}
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  onBlur={(e) => {
-                    if (e.target.value !== (issue.description ?? "")) {
-                      saveField({ description: e.target.value });
-                    }
-                  }}
-                />
-              </div>
-              <div>
-                <p className="mb-1.5 text-[11px] text-gray-400">Labels</p>
-                <LabelsInput
-                  value={labels}
-                  onChange={(next) => {
-                    setLabels(next);
-                    saveField({ labels: next });
-                  }}
-                />
-              </div>
-              {issue.children && issue.children.length > 0 ? (
-                <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">Children</p>
-                  <div className="space-y-1 rounded-lg border border-gray-100">
-                    {issue.children.map((child) => (
-                      <div key={child.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-                        <TypeIcon type={child.type} />
-                        <span className="truncate">{child.title}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </Section>
-
             <IssueDevelopmentActivity
               projectId={projectId}
               issueId={issueId}
@@ -3571,36 +3657,55 @@ function IssueDetailDrawer({
             />
 
             <Section title="Activity">
-              <div className="space-y-2">
-                {(issue.comments ?? []).map((c) => (
-                  <div key={c.id} className="rounded-lg bg-gray-50 px-3 py-2 text-sm">
-                    <p className="text-xs font-medium text-gray-700">
-                      {c.author_name ?? "User"} · {new Date(c.created_at).toLocaleString()}
-                    </p>
-                    <p className="mt-1 whitespace-pre-wrap text-gray-800">{c.body}</p>
-                  </div>
-                ))}
-              </div>
-              <form
-                className="flex gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!comment.trim()) return;
-                  commentMutation.mutate();
-                }}
-              >
-                <input
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                  placeholder="Add a comment…"
-                  className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                />
-                <Button type="submit" size="sm" disabled={!comment.trim() || commentMutation.isPending}>
-                  Post
-                </Button>
-              </form>
+              {(issue.comments ?? []).length === 0 ? (
+                <p className="text-sm text-gray-400">No comments yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {(issue.comments ?? []).map((c) => (
+                    <div key={c.id} className="rounded-lg bg-gray-50 px-3 py-2 text-sm">
+                      <p className="text-xs font-medium text-gray-700">
+                        {c.author_name ?? "User"} · {new Date(c.created_at).toLocaleString()}
+                      </p>
+                      <p className="mt-1 whitespace-pre-wrap text-gray-800">{c.body}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </Section>
           </div>
+          <form
+            className="flex shrink-0 gap-2 border-t border-gray-100 bg-white px-5 py-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!comment.trim() || commentMutation.isPending) return;
+              commentMutation.mutate();
+            }}
+          >
+            <textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && comment.trim()) {
+                  e.preventDefault();
+                  commentMutation.mutate();
+                }
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              placeholder="Add a comment…"
+              rows={2}
+              className="min-w-0 flex-1 resize-none rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
+            />
+            <button
+              type="submit"
+              disabled={!comment.trim() || commentMutation.isPending}
+              className="inline-flex h-9 shrink-0 self-end items-center rounded-lg bg-primary px-3 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {commentMutation.isPending ? "Posting…" : "Post"}
+            </button>
+          </form>
+          </>
         )}
       </aside>
       <DeleteIssueDialog

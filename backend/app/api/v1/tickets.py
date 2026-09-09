@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, is_project_manager
+from app.api.deps import get_current_user, is_project_manager, assert_can_manage_project
 from app.core.db import get_db
 from app.models.entities import (
     Approval,
@@ -18,6 +18,7 @@ from app.models.entities import (
 )
 from app.schemas.common import (
     ApprovalDecision,
+    MessageResponse,
     RCARead,
     RCACreate,
     TicketAttachmentRead,
@@ -36,6 +37,7 @@ from app.services.crud import (
     create_ticket_comment,
     decide_generic_approval,
     decide_rca,
+    delete_ticket,
     get_required,
     log_ticket_history,
     update_ticket,
@@ -142,6 +144,23 @@ async def edit_ticket(
     return TicketRead.model_validate(
         await update_ticket(db, ticket, payload, current_user.id)
     )
+
+
+@router.delete("/{ticket_id}", response_model=MessageResponse)
+async def remove_ticket(
+    ticket_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    ticket = await get_required(db, Ticket, ticket_id)
+    await assert_can_manage_project(
+        ticket.project_id,
+        current_user,
+        db,
+        detail="Only the project team lead or an admin can delete tickets",
+    )
+    await delete_ticket(db, ticket)
+    return MessageResponse(message="Ticket deleted")
 
 
 @router.put("/{ticket_id}/resolution", response_model=TicketRead)

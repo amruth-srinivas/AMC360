@@ -11,6 +11,7 @@ import {
   Paperclip,
   Save,
   StickyNote,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -217,7 +218,15 @@ function ChatBubble({
 
 type TabKey = "conversation" | "resolution" | "attachments" | "history";
 
-export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
+export function TicketDetailPanel({
+  ticketId,
+  canDelete = false,
+  onDeleted,
+}: {
+  ticketId: number;
+  canDelete?: boolean;
+  onDeleted?: () => void;
+}) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -225,6 +234,7 @@ export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
   const [comment, setComment] = useState("");
   const [conversationPosting, setConversationPosting] = useState(false);
   const [statusComment, setStatusComment] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [resolution, setResolution] = useState({
     resolution_summary: "",
     resolution_root_cause: "",
@@ -286,6 +296,20 @@ export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
       setStatusComment("");
       await invalidateTicket();
       toast.success("Status updated");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => api.delete(`/tickets/${ticketId}`),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
+      await queryClient.removeQueries({ queryKey: ["ticket", ticketId] });
+      setConfirmDelete(false);
+      toast.success(
+        ticket?.ticket_number != null ? `Ticket #${ticket.ticket_number} deleted` : "Ticket deleted",
+      );
+      onDeleted?.();
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -446,6 +470,38 @@ export function TicketDetailPanel({ ticketId }: { ticketId: number }) {
               <Download className="size-3.5 text-sky-600" />
               Issue report
             </button>
+          ) : null}
+          {canDelete ? (
+            confirmDelete ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  disabled={deleteMutation.isPending}
+                  className="inline-flex h-9 items-center rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteMutation.isPending}
+                  onClick={() => deleteMutation.mutate()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
+                >
+                  <Trash2 className="size-3.5" />
+                  {deleteMutation.isPending ? "Deleting…" : "Delete"}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 transition hover:bg-rose-50"
+              >
+                <Trash2 className="size-3.5" />
+                Delete
+              </button>
+            )
           ) : null}
         </div>
       </div>

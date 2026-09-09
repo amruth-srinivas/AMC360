@@ -11,6 +11,7 @@ import {
   PenLine,
   Plus,
   Send,
+  Trash2,
   Type,
   X,
 } from "lucide-react";
@@ -20,6 +21,7 @@ import { toast } from "sonner";
 import { Link } from "react-router-dom";
 
 import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
 import { TicketDetailPanel, type MaintenanceTicket } from "./ticket-detail-panel";
 import { TICKET_ISSUE_TYPES, issueTypeLabelFromValue, type TicketIssueType } from "./ticket-issue-types";
 import {
@@ -124,6 +126,7 @@ export function ProjectTicketsPanel({
   const [createOpen, setCreateOpen] = useState(false);
   const [draft, setDraft] = useState<RaiseTicketDraft>(emptyDraft);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MaintenanceTicket | null>(null);
 
   const ticketsQuery = useQuery({
     queryKey: ["tickets", projectId],
@@ -151,6 +154,21 @@ export function ProjectTicketsPanel({
       closeCreate();
       setSelectedTicketId(ticket.id);
       toast.success(`Ticket #${ticket.ticket_number ?? ticket.id} raised`);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (ticketId: number) => api.delete(`/tickets/${ticketId}`),
+    onSuccess: async () => {
+      const number = deleteTarget?.ticket_number ?? deleteTarget?.id;
+      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
+      await queryClient.invalidateQueries({ queryKey: ["tickets", projectId] });
+      setDeleteTarget(null);
+      if (deleteTarget && selectedTicketId === deleteTarget.id) {
+        setSelectedTicketId(null);
+      }
+      toast.success(number != null ? `Ticket #${number} deleted` : "Ticket deleted");
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -189,7 +207,11 @@ export function ProjectTicketsPanel({
             Open in full page
           </Link>
         </div>
-        <TicketDetailPanel ticketId={selectedTicketId} />
+        <TicketDetailPanel
+          ticketId={selectedTicketId}
+          canDelete={canManage}
+          onDeleted={() => setSelectedTicketId(null)}
+        />
       </div>
     );
   }
@@ -252,7 +274,7 @@ export function ProjectTicketsPanel({
                   <TableHeaderCell className="w-[10%]">Priority</TableHeaderCell>
                   <TableHeaderCell className="w-[12%]">Status</TableHeaderCell>
                   <TableHeaderCell className="w-[17%]">Reported</TableHeaderCell>
-                  <TableHeaderCell className="w-[10%] !text-right">Actions</TableHeaderCell>
+                  <TableHeaderCell className="w-[14%] !text-right">Actions</TableHeaderCell>
                 </TableHeaderRow>
               </TableHead>
               <TableBody>
@@ -287,7 +309,7 @@ export function ProjectTicketsPanel({
                       {formatDate(item.reported_on ?? item.created_at)}
                     </TableCell>
                     <TableCell className="!text-right">
-                      <div className="flex justify-end">
+                      <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setSelectedTicketId(item.id)}
@@ -295,6 +317,17 @@ export function ProjectTicketsPanel({
                         >
                           Open
                         </button>
+                        {canManage ? (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                            aria-label={`Delete ticket #${item.ticket_number ?? item.id}`}
+                            title="Delete ticket"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        ) : null}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -513,6 +546,48 @@ export function ProjectTicketsPanel({
                 <Send className="size-3.5" />
                 {createMutation.isPending ? "Raising ticket…" : "Raise ticket"}
               </button>
+            </div>
+          </div>
+        </Modal>
+      </Backdrop>
+
+      <Backdrop
+        isOpen={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setDeleteTarget(null);
+        }}
+      >
+        <Modal>
+          <div
+            className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none"
+            role="alertdialog"
+            aria-modal="true"
+          >
+            <h3 className="text-base font-semibold text-gray-900">Delete ticket?</h3>
+            <p className="mt-2 text-sm text-gray-600">
+              Delete{" "}
+              <strong>
+                #{deleteTarget?.ticket_number ?? deleteTarget?.id} · {deleteTarget?.title}
+              </strong>
+              ? This removes the ticket, comments, and attachments. This cannot be undone.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleteMutation.isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+              >
+                {deleteMutation.isPending ? "Deleting…" : "Delete ticket"}
+              </Button>
             </div>
           </div>
         </Modal>

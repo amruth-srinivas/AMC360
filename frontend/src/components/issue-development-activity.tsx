@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, GitCommitHorizontal, Loader2, Plus, Unlink, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Modal } from "react-aria-components";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import type {
@@ -11,10 +11,10 @@ import type {
   GitHubCommitList,
   GitHubRepository,
 } from "./github-types";
-import { Backdrop } from "./tailgrids/core/overlay";
 import { Button } from "./ui/button";
 import { Select } from "./ui/input";
 import { api } from "../lib/api";
+import { githubDisplayLabel } from "../lib/project-form";
 import { cn } from "../lib/utils";
 
 export type { DevelopmentActivity, GitHubCommit, GitHubCommitList, GitHubRepository };
@@ -29,6 +29,35 @@ function isShaLinked(sha: string, linked: Set<string>) {
     if (existing === lower || existing.startsWith(lower) || lower.startsWith(existing)) return true;
   }
   return false;
+}
+
+type ProjectGitLink = {
+  id: number;
+  github_repository_id?: number | null;
+  github_url?: string | null;
+  github_repository_full_name?: string | null;
+};
+
+function matchProjectRepository(
+  repos: GitHubRepository[],
+  project: ProjectGitLink | undefined,
+): GitHubRepository | undefined {
+  if (!project) return undefined;
+  if (project.github_repository_id) {
+    const byId = repos.find((repo) => repo.id === project.github_repository_id);
+    if (byId) return byId;
+  }
+  const fullName = (project.github_repository_full_name || "").trim().toLowerCase();
+  if (fullName) {
+    const byName = repos.find((repo) => repo.full_name.toLowerCase() === fullName);
+    if (byName) return byName;
+  }
+  const url = (project.github_url || "").trim().toLowerCase().replace(/\/+$/, "");
+  if (!url) return undefined;
+  return repos.find((repo) => {
+    const html = repo.html_url.toLowerCase().replace(/\/+$/, "");
+    return html === url || url.endsWith(`/${repo.full_name.toLowerCase()}`) || url.endsWith(repo.full_name.toLowerCase());
+  });
 }
 
 export function IssueDevelopmentActivity({
@@ -204,10 +233,34 @@ function LinkActivityModal({
   const [hasMore, setHasMore] = useState(false);
   const [moveToReview, setMoveToReview] = useState(defaultMoveToReview);
 
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const projectQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.get<ProjectGitLink[]>("/projects"),
+  });
+  const project = (projectQuery.data ?? []).find((item) => item.id === projectId);
+
   const repos = useQuery({
     queryKey: ["github-repositories", "enabled"],
     queryFn: () => api.get<GitHubRepository[]>("/github/repositories?enabled=true"),
   });
+
+  const projectRepo = matchProjectRepository(repos.data ?? [], project);
+  const projectHasGitLink = Boolean(
+    project?.github_repository_id || project?.github_url || project?.github_repository_full_name,
+  );
+
+  useEffect(() => {
+    if (typeof repositoryId === "number" || !projectRepo) return;
+    setRepositoryId(projectRepo.id);
+  }, [projectRepo, repositoryId]);
 
   const selectedRepo = (repos.data ?? []).find((repo) => repo.id === repositoryId);
   const branches = useQuery({
@@ -287,19 +340,26 @@ function LinkActivityModal({
     });
   }
 
-  return (
-    <Backdrop isOpen isDismissable onOpenChange={(open) => !open && onClose()}>
-      <Modal>
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
         <div
-          className="fixed left-1/2 top-1/2 max-h-[min(90vh,720px)] w-full max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none"
+          className="max-h-[min(90vh,720px)] w-full max-w-lg overflow-y-auto rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none"
           role="dialog"
           aria-modal="true"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
         >
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
               <h2 className="text-base font-semibold text-gray-900">Link development activity</h2>
               <p className="mt-0.5 text-xs text-gray-500">
-                Choose a repository and branch, then select commits. Duplicate SHAs for this issue are blocked.
+                {projectRepo
+                  ? "Using this project's GitHub repository. Select a branch, then pick commits."
+                  : "Choose a repository and branch, then select commits. Duplicate SHAs for this issue are blocked."}
               </p>
             </div>
             <button
@@ -318,25 +378,41 @@ function LinkActivityModal({
             </p>
           ) : (
             <div className="space-y-3">
-              <label className="block text-xs font-medium text-gray-600">
-                Repository
-                <Select
-                  className="mt-1"
-                  value={repositoryId === "" ? "" : String(repositoryId)}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    resetRepo(value ? Number(value) : "");
-                  }}
-                >
-                  <option value="">Select a repository</option>
-                  {(repos.data ?? []).map((repo) => (
-                    <option key={repo.id} value={repo.id}>
-                      {repo.full_name}
-                      {repo.private ? " (private)" : ""}
-                    </option>
-                  ))}
-                </Select>
-              </label>
+              {projectRepo ? (
+                <div>
+                  <p className="text-xs font-medium text-gray-600">Repository</p>
+                  <p className="mt-1 text-sm font-medium text-gray-900">
+                    {projectRepo.full_name}
+                    {projectRepo.private ? " (private)" : ""}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-gray-400">Linked on the project page</p>
+                </div>
+              ) : (
+                <label className="block text-xs font-medium text-gray-600">
+                  Repository
+                  <Select
+                    className="mt-1"
+                    value={repositoryId === "" ? "" : String(repositoryId)}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      resetRepo(value ? Number(value) : "");
+                    }}
+                  >
+                    <option value="">Select a repository</option>
+                    {(repos.data ?? []).map((repo) => (
+                      <option key={repo.id} value={repo.id}>
+                        {repo.full_name}
+                        {repo.private ? " (private)" : ""}
+                      </option>
+                    ))}
+                  </Select>
+                  <span className="mt-1 block text-[11px] font-normal text-gray-400">
+                    {projectHasGitLink
+                      ? `This project's GitHub link (${githubDisplayLabel(project?.github_url) || project?.github_repository_full_name || "configured"}) is not in the enabled repositories.`
+                      : "Link a GitHub repository on the project page to skip this step."}
+                  </span>
+                </label>
+              )}
 
               {typeof repositoryId === "number" ? (
                 <label className="block text-xs font-medium text-gray-600">
@@ -467,7 +543,7 @@ function LinkActivityModal({
             <p className="mt-2 text-xs text-gray-400">All listed commits are already linked to this issue.</p>
           ) : null}
         </div>
-      </Modal>
-    </Backdrop>
+    </div>,
+    document.body,
   );
 }

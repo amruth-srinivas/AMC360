@@ -545,6 +545,27 @@ async def update_ticket(
     return ticket
 
 
+async def delete_ticket(db: AsyncSession, ticket: Ticket) -> None:
+    ticket_id = ticket.id
+    rca_ids = list(
+        (await db.execute(select(RCADocument.id).where(RCADocument.ticket_id == ticket_id)))
+        .scalars()
+        .all()
+    )
+    approval_filters = [(Approval.entity_type == "ticket") & (Approval.entity_id == ticket_id)]
+    if rca_ids:
+        approval_filters.append(
+            (Approval.entity_type == "rca_document") & (Approval.entity_id.in_(rca_ids))
+        )
+    await db.execute(delete(Approval).where(or_(*approval_filters)))
+    await db.execute(delete(RCADocument).where(RCADocument.ticket_id == ticket_id))
+    await db.execute(delete(TicketComment).where(TicketComment.ticket_id == ticket_id))
+    await db.execute(delete(TicketAttachment).where(TicketAttachment.ticket_id == ticket_id))
+    await db.execute(delete(TicketHistory).where(TicketHistory.ticket_id == ticket_id))
+    await db.delete(ticket)
+    await db.commit()
+
+
 async def update_ticket_resolution(
     db: AsyncSession,
     ticket: Ticket,
