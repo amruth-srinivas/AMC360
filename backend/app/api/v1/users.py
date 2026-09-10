@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
+from app.api.v1.auth import avatar_file_response
 from app.core.db import get_db
 from app.models.entities import RoleEnum, User
 from app.schemas.common import MessageResponse, UserCreate, UserRead, UserUpdate
@@ -47,6 +49,16 @@ async def get_user(
     if current_user.role != RoleEnum.ADMIN and current_user.id != user_id:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
     return UserRead.model_validate(await get_required(db, User, user_id))
+
+
+@router.get("/{user_id}/avatar")
+async def get_user_avatar(
+    user_id: int,
+    _: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    user = await get_required(db, User, user_id)
+    return avatar_file_response(user)
 
 
 @router.put("/{user_id}", response_model=UserRead)

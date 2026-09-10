@@ -77,7 +77,7 @@ export function projectLeadIds(project: {
   return project.team_lead_id != null ? [project.team_lead_id] : [];
 }
 
-export function projectLeads<T extends ProjectLeadSummary>(project: {
+export function projectLeads<T extends { name: string }>(project: {
   team_lead?: T | null;
   team_leads?: T[] | null;
 }): T[] {

@@ -374,7 +374,7 @@ function LinkActivityModal({
 
           {(repos.data ?? []).length === 0 && !repos.isLoading ? (
             <p className="text-sm text-gray-500">
-              No GitHub repositories are enabled. An admin or team lead can enable them under Integrations.
+              No GitHub repositories are enabled. An admin can enable them under Integrations.
             </p>
           ) : (
             <div className="space-y-3">

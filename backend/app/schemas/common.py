@@ -130,6 +130,12 @@ class ProjectUserSummary(ORMModel):
     email: str
     designation: str | None = None
     role: RoleEnum
+    avatar_object_key: str | None = Field(default=None, exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def has_avatar(self) -> bool:
+        return bool(self.avatar_object_key)
 
 
 class ProjectBase(BaseModel):
@@ -475,6 +481,32 @@ class CalendarEventTypeConfigRead(CalendarEventTypeConfigBase, ORMModel):
     created_at: datetime | None = None
 
 
+class MeetingMinutePoint(BaseModel):
+    id: str
+    text: str = ""
+
+
+class MeetingActionItem(BaseModel):
+    id: str
+    text: str = ""
+    owner_id: int | None = None
+    owner_name: str | None = None
+    owner_ids: list[int] = []
+    owner_names: list[str] = []
+    due: str | None = None
+
+
+class EventMinutes(BaseModel):
+    discussion: list[MeetingMinutePoint] = []
+    decisions: list[MeetingMinutePoint] = []
+    actions: list[MeetingActionItem] = []
+    attendees: list[str] = []
+    notes: str = ""
+    updated_at: datetime | None = None
+    updated_by_id: int | None = None
+    updated_by_name: str | None = None
+
+
 class CalendarEventBase(BaseModel):
     project_id: int | None = None
     type: str = Field(..., min_length=1, max_length=100)
@@ -488,6 +520,7 @@ class CalendarEventBase(BaseModel):
     status: CalendarEventStatus = CalendarEventStatus.SCHEDULED
     color: str | None = None
     meeting_link: str | None = None
+    minutes: EventMinutes = Field(default_factory=EventMinutes)
     is_milestone: bool = False
     updates: list[dict[str, Any]] = []
     milestones: list[dict[str, Any]] = []
@@ -512,6 +545,7 @@ class CalendarEventUpdate(BaseModel):
     status: CalendarEventStatus | None = None
     color: str | None = None
     meeting_link: str | None = None
+    minutes: EventMinutes | None = None
     is_milestone: bool | None = None
     updates: list[dict[str, Any]] | None = None
     milestones: list[dict[str, Any]] | None = None
@@ -540,6 +574,7 @@ class CalendarEventRead(ORMModel):
     status: CalendarEventStatus
     color: str | None = None
     meeting_link: str | None = None
+    minutes: EventMinutes = Field(default_factory=EventMinutes)
     is_milestone: bool = False
     updates: list[dict[str, Any]] = []
     milestones: list[dict[str, Any]] = []
@@ -740,6 +775,17 @@ class IssueCommentRead(ORMModel):
     author_id: int
     author_name: str | None = None
     body: str
+    created_at: datetime
+
+
+class IssueAttachmentRead(ORMModel):
+    id: int
+    issue_id: int
+    filename: str
+    content_type: str | None = None
+    size_bytes: int | None = None
+    uploaded_by: int
+    uploader_name: str | None = None
     created_at: datetime
 
 
@@ -1072,6 +1118,88 @@ class DevelopmentActivityLinkRequest(BaseModel):
     repository_id: int
     shas: list[str] = Field(..., min_length=1)
     ref: str | None = None
+
+
+class DashboardWorkItem(BaseModel):
+    kind: str
+    id: int
+    project_id: int
+    project_name: str
+    project_no: str
+    key: str
+    title: str
+    status: str
+    type: str
+    priority: str | None = None
+    due_date: date | None = None
+    due_bucket: str
+    assignee_name: str | None = None
+
+
+class DashboardEventItem(BaseModel):
+    id: int
+    project_id: int | None = None
+    project_name: str | None = None
+    title: str
+    type: str
+    status: str
+    start_at: datetime
+    color: str | None = None
+
+
+class DashboardApprovalItem(BaseModel):
+    id: int
+    entity_type: str
+    entity_id: int
+    status: ApprovalStatus
+    created_at: datetime
+
+
+class DashboardProjectItem(BaseModel):
+    id: int
+    project_no: str
+    name: str
+    client_name: str
+    status: ProjectStatus
+    is_lead: bool
+    missing_amc: bool
+
+
+class DashboardReportItem(BaseModel):
+    id: int
+    project_id: int
+    project_name: str
+    period: str
+    status: SubmissionStatus
+
+
+class DashboardCounts(BaseModel):
+    due_today: int = 0
+    overdue: int = 0
+    my_open_work: int = 0
+    pending_approvals: int = 0
+    upcoming_events: int = 0
+    my_projects: int = 0
+    unassigned: int = 0
+    active_projects: int = 0
+    completed_projects: int = 0
+    amcs_missing_terms: int = 0
+    reports_waiting: int = 0
+
+
+class DashboardRead(BaseModel):
+    display_name: str
+    role: RoleEnum
+    is_lead: bool
+    counts: DashboardCounts
+    my_work: list[DashboardWorkItem] = []
+    due_soon: list[DashboardWorkItem] = []
+    week_events: list[DashboardEventItem] = []
+    pending_approvals: list[DashboardApprovalItem] = []
+    my_projects: list[DashboardProjectItem] = []
+    unassigned: list[DashboardWorkItem] = []
+    reports: list[DashboardReportItem] = []
+    amc_alerts: list[DashboardProjectItem] = []
 
 
 TokenResponse.model_rebuild()

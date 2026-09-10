@@ -36,7 +36,6 @@ import {
 } from "./tailgrids/core/dialog";
 import { UserAvatar } from "./ui/avatar";
 import { PRESENCE_OPTIONS } from "./ui/presence";
-import { useAuthenticatedImage } from "./ui/use-authenticated-image";
 import { Textarea } from "./ui/input";
 import { cn } from "../lib/utils";
 
@@ -105,20 +104,14 @@ export function EditProfileDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { user, setUser, avatarVersion, bumpAvatarVersion } = useAuth();
+  const { user, setUser, bumpAvatarVersion } = useAuth();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [previewFileUrl, setPreviewFileUrl] = useState<string | null>(null);
   const [hasAvatar, setHasAvatar] = useState(Boolean(user?.has_avatar));
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const avatarSrc = useAuthenticatedImage(
-    open && hasAvatar && !previewFileUrl,
-    "/auth/me/avatar",
-    avatarVersion,
-  );
-  const displayAvatar = previewFileUrl ?? avatarSrc;
+  const displayAvatar = previewFileUrl;
 
   const form = useForm<ProfileForm>({
     resolver: zodResolver(profileSchema),
@@ -312,6 +305,8 @@ export function EditProfileDialog({
                     <div className="relative">
                       <UserAvatar
                         name={form.watch("name") || user?.name || "User"}
+                        userId={user?.id}
+                        hasAvatar={hasAvatar}
                         size="lg"
                         src={displayAvatar}
                         presence={form.watch("status_presence")}

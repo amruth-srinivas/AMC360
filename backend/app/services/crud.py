@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.entities import (
     Approval,
@@ -18,6 +19,7 @@ from app.models.entities import (
     DevelopmentActivity,
     Issue,
     IssueAssignee,
+    IssueAttachment,
     IssueComment,
     IssueDependency,
     Release,
@@ -239,6 +241,7 @@ async def delete_project(db: AsyncSession, project: Project) -> None:
             delete(DevelopmentActivity).where(DevelopmentActivity.issue_id.in_(issue_ids))
         )
         await db.execute(delete(IssueComment).where(IssueComment.issue_id.in_(issue_ids)))
+        await db.execute(delete(IssueAttachment).where(IssueAttachment.issue_id.in_(issue_ids)))
         await db.execute(
             delete(IssueDependency).where(
                 or_(
@@ -834,6 +837,8 @@ async def update_calendar_event(
 
     for key, value in data.items():
         setattr(item, key, value)
+    if "minutes" in data:
+        flag_modified(item, "minutes")
     await db.commit()
     await db.refresh(item)
     return item

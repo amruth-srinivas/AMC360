@@ -16,13 +16,22 @@ function resolveTextValue(value: unknown) {
   return "";
 }
 
-export function Input({ className, onChange, value, ...props }: React.ComponentProps<typeof TailgridsInput>) {
+type StringChange = (value: string) => void;
+
+export function Input({
+  className,
+  onChange,
+  value,
+  ...props
+}: Omit<React.ComponentProps<typeof TailgridsInput>, "onChange"> & {
+  onChange?: StringChange | React.ChangeEventHandler<HTMLInputElement>;
+}) {
   return (
     <TailgridsInput
       {...props}
       className={cn("w-full", className)}
       value={value ?? ""}
-      onChange={(next) => onChange?.(resolveTextValue(next) as never)}
+      onChange={(next) => (onChange as StringChange | undefined)?.(resolveTextValue(next))}
     />
   );
 }
@@ -33,7 +42,10 @@ export function PasswordInput({
   onChange,
   value,
   ...props
-}: React.ComponentProps<typeof TailgridsInput> & { icon?: LucideIcon }) {
+}: Omit<React.ComponentProps<typeof TailgridsInput>, "onChange"> & {
+  icon?: LucideIcon;
+  onChange?: StringChange | React.ChangeEventHandler<HTMLInputElement>;
+}) {
   const [showPassword, setShowPassword] = React.useState(false);
 
   return (
@@ -49,7 +61,7 @@ export function PasswordInput({
         className={cn("w-full pr-10", Icon && "pl-10", className)}
         {...props}
         value={value ?? ""}
-        onChange={(next) => onChange?.(resolveTextValue(next) as never)}
+        onChange={(next) => (onChange as StringChange | undefined)?.(resolveTextValue(next))}
       />
       <button
         type="button"
@@ -80,13 +92,15 @@ export function Textarea({
   onChange,
   value,
   ...props
-}: React.ComponentProps<typeof TextArea>) {
+}: Omit<React.ComponentProps<typeof TextArea>, "onChange"> & {
+  onChange?: StringChange | React.ChangeEventHandler<HTMLTextAreaElement>;
+}) {
   return (
     <TextArea
       {...props}
       className={cn("w-full", className)}
       value={value ?? ""}
-      onChange={(next) => onChange?.(resolveTextValue(next) as never)}
+      onChange={(next) => (onChange as StringChange | undefined)?.(resolveTextValue(next))}
     />
   );
 }

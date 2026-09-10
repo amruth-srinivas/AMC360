@@ -15,6 +15,7 @@ from app.models.entities import (
     DevelopmentActivityType,
     Issue,
     IssueAssignee,
+    IssueAttachment,
     IssueComment,
     IssueDependency,
     IssuePriority,
@@ -28,6 +29,7 @@ from app.models.entities import (
 from app.schemas.common import (
     BoardColumnRead,
     BoardRead,
+    IssueAttachmentRead,
     IssueCommentCreate,
     IssueCommentRead,
     IssueCreate,
@@ -1154,3 +1156,66 @@ async def add_issue_comment(
     await db.commit()
     await db.refresh(comment)
     return comment
+
+
+async def add_issue_attachment(
+    db: AsyncSession,
+    issue: Issue,
+    *,
+    filename: str,
+    object_key: str,
+    content_type: str | None,
+    size_bytes: int | None,
+    user_id: int,
+) -> IssueAttachment:
+    item = IssueAttachment(
+        issue_id=issue.id,
+        filename=filename,
+        object_key=object_key,
+        content_type=content_type,
+        size_bytes=size_bytes,
+        uploaded_by=user_id,
+    )
+    db.add(item)
+    await db.commit()
+    await db.refresh(item)
+    return item
+
+
+async def list_issue_attachments(db: AsyncSession, issue_id: int) -> list[IssueAttachment]:
+    result = await db.execute(
+        select(IssueAttachment)
+        .where(IssueAttachment.issue_id == issue_id)
+        .order_by(IssueAttachment.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
+def to_issue_attachment_read(
+    item: IssueAttachment,
+    uploader_name: str | None,
+) -> IssueAttachmentRead:
+    return IssueAttachmentRead(
+        id=item.id,
+        issue_id=item.issue_id,
+        filename=item.filename,
+        content_type=item.content_type,
+        size_bytes=item.size_bytes,
+        uploaded_by=item.uploaded_by,
+        uploader_name=uploader_name,
+        created_at=item.created_at,
+    )
+
+
+async def get_issue_attachment(
+    db: AsyncSession, issue_id: int, attachment_id: int
+) -> IssueAttachment:
+    item = await db.get(IssueAttachment, attachment_id)
+    if item is None or item.issue_id != issue_id:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    return item
+
+
+async def delete_issue_attachment(db: AsyncSession, item: IssueAttachment) -> None:
+    await db.delete(item)
+    await db.commit()

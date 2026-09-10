@@ -1289,7 +1289,7 @@ function ReleaseDetailView({
   }
 
   const canStart = detail.status === "planned";
-  const canPublishNow = detail.status === "in_progress" && detail.status !== "released";
+  const canPublishNow = detail.status === "in_progress";
   const canReopen = detail.status === "released";
   const canArchive = detail.status === "released";
   const generating = generateMutation.isPending;
@@ -1310,6 +1310,7 @@ function ReleaseDetailView({
   const canUpload = canPublish;
 
   function openFolderModal(mode: "link" | "create") {
+    if (!detail) return;
     setFolderMode(mode);
     setSelectedFolderId(detail.report_folder_id ? String(detail.report_folder_id) : "");
     setNewFolderName(detail.version);
@@ -1326,7 +1327,7 @@ function ReleaseDetailView({
     setUploadTitle(files.length === 1 ? files[0].name.replace(/\.[^.]+$/, "") : "");
     setUploadNotes("");
     setUploadPeriod("");
-    if (!detail.report_folder_id) setNewFolderName(detail.version);
+    if (!detail?.report_folder_id) setNewFolderName(detail?.version ?? "");
     setUploadOpen(true);
   }
 

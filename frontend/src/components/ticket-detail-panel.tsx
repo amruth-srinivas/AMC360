@@ -690,8 +690,7 @@ export function TicketDetailPanel({
                     media={inlinePreview}
                   >
                     <ChatAttachmentPreview
-                      ticketId={ticketId}
-                      attachmentId={item.id}
+                      contentPath={`/tickets/${ticketId}/attachments/${item.id}/content`}
                       filename={item.filename}
                       contentType={item.content_type}
                       onDownload={() => downloadAttachment(item.id, item.filename)}

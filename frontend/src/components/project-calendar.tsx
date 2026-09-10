@@ -4,7 +4,7 @@ import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction"
 import timeGridPlugin from "@fullcalendar/timegrid";
 import type { EventClickArg, EventDropArg } from "@fullcalendar/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Download, FileText, Flag, Link2, PanelRight, Pencil, Plus, Settings2, Trash2, Upload, X } from "lucide-react";
+import { Check, Download, FileText, Flag, Link2, NotebookPen, PanelRight, Pencil, Plus, Settings2, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -28,6 +28,16 @@ import {
 } from "./pptx-preview-pane";
 import { api } from "../lib/api";
 import { useAuth } from "../store/use-auth";
+import {
+  emptyMinutes,
+  EventMinutesEditor,
+  MinutesEntryCard,
+  compactMinutes,
+  minutesHasContent,
+  minutesSummary,
+  normalizeMinutes,
+  type EventMinutes,
+} from "./event-minutes-editor";
 
 export type FinalReport = {
   id: string;
@@ -57,6 +67,7 @@ export type ProjectCalendarEvent = {
   final_reports?: FinalReport[];
   owner_id?: number;
   attendees?: Array<{ user_id: number; name: string; accepted_at?: string | null }>;
+  minutes?: EventMinutes | null;
   created_at?: string;
   updated_at?: string;
 };
@@ -155,6 +166,7 @@ type EventFormState = {
   milestones: EventMilestone[];
   new_milestone: string;
   attendee_ids: number[];
+  minutes: EventMinutes;
 };
 
 function pad(n: number) {
@@ -215,6 +227,7 @@ function emptyForm(date?: Date, types?: ProjectEventType[]): EventFormState {
     milestones: [],
     new_milestone: "",
     attendee_ids: [],
+    minutes: emptyMinutes(),
   };
 }
 
@@ -250,7 +263,7 @@ function EventSummaryCard({
     >
       <span
         className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
-        style={{ backgroundColor: event.color || "#4C4CE0" }}
+        style={{ backgroundColor: event.color || "#3758F9" }}
       />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-ink">{event.title}</span>
@@ -262,6 +275,12 @@ function EventSummaryCard({
           <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-faint">
             <Flag className="h-3 w-3" />
             {milestoneDone}/{milestoneTotal} milestones
+          </span>
+        ) : null}
+        {minutesHasContent(event.minutes) ? (
+          <span className="mt-1 flex items-center gap-1 text-[11px] text-ink-faint">
+            <NotebookPen className="h-3 w-3" />
+            {minutesSummary(event.minutes)}
           </span>
         ) : null}
       </span>
@@ -305,6 +324,7 @@ export function ProjectCalendarPanel({
     arrayBuffer?: ArrayBuffer;
   } | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [minutesOpen, setMinutesOpen] = useState(false);
   const reportInputRef = useRef<HTMLInputElement>(null);
 
   const events = eventsQuery.data ?? [];
@@ -374,11 +394,13 @@ export function ProjectCalendarPanel({
       })),
       new_milestone: "",
       attendee_ids: (event.attendees ?? []).map((item) => item.user_id),
+      minutes: normalizeMinutes(event.minutes),
     });
     setEventModalOpen(true);
   }
 
   function closeEventModal() {
+    setMinutesOpen(false);
     setEventModalOpen(false);
     setEditing(null);
     setForm(emptyForm(undefined, eventTypes));
@@ -436,6 +458,7 @@ export function ProjectCalendarPanel({
         milestones: form.milestones,
         attendee_ids: form.attendee_ids,
         updates: [],
+        ...(editing ? {} : { minutes: compactMinutes(form.minutes) }),
       };
 
       if (editing) {
@@ -452,6 +475,7 @@ export function ProjectCalendarPanel({
         setForm((current) => ({
           ...current,
           status: saved.status,
+          minutes: normalizeMinutes(saved.minutes ?? current.minutes),
           milestones: (saved.milestones ?? []).map((item) => ({
             id: item.id || newMilestoneId(),
             title: item.title,
@@ -485,6 +509,33 @@ export function ProjectCalendarPanel({
       await queryClient.invalidateQueries({ queryKey: ["calendar"] });
       setEditing(saved);
       toast.success("Event acceptance confirmed");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+
+  const minutesMutation = useMutation({
+    mutationFn: async (minutes: EventMinutes) => {
+      const next = compactMinutes(minutes);
+      if (!editing) return { kind: "draft" as const, minutes: next };
+      const saved = await api.put<ProjectCalendarEvent>(`/calendar/${editing.id}/minutes`, next);
+      return { kind: "saved" as const, event: saved };
+    },
+    onSuccess: async (result) => {
+      if (result.kind === "draft") {
+        setForm((current) => ({ ...current, minutes: result.minutes }));
+        setMinutesOpen(false);
+        toast.success("Minutes ready — create the event to keep them");
+        return;
+      }
+      await queryClient.invalidateQueries({ queryKey: ["calendar", projectId] });
+      await queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      setEditing(result.event);
+      setForm((current) => ({
+        ...current,
+        minutes: normalizeMinutes(result.event.minutes),
+      }));
+      setMinutesOpen(false);
+      toast.success("Minutes saved");
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -951,8 +1002,8 @@ export function ProjectCalendarPanel({
                 <Textarea
                   rows={3}
                   value={form.description}
-                  onChange={(value) =>
-                    setForm((current) => ({ ...current, description: String(value) }))
+                  onChange={(value: string) =>
+                    setForm((current) => ({ ...current, description: value }))
                   }
                   placeholder="Agenda, deliverables, or context"
                 />
@@ -1173,6 +1224,8 @@ export function ProjectCalendarPanel({
                 )}
               </div>
               </fieldset>
+
+              <MinutesEntryCard minutes={form.minutes} onOpen={() => setMinutesOpen(true)} />
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-5 py-3">
@@ -1236,6 +1289,29 @@ export function ProjectCalendarPanel({
           </div>
         </Modal>
       </Backdrop>
+
+      <EventMinutesEditor
+        open={minutesOpen}
+        onClose={() => setMinutesOpen(false)}
+        title={form.title.trim() || editing?.title || "Untitled event"}
+        typeLabel={form.type || editing?.type || "Meeting"}
+        dateLabel={
+          form.start_at
+            ? form.end_at && form.end_at !== form.start_at
+              ? `${form.start_at} → ${form.end_at}`
+              : form.start_at
+            : ""
+        }
+        attendees={members
+          .filter((member) => form.attendee_ids.includes(member.id))
+          .map((member) => member.name)}
+        members={members}
+        value={form.minutes}
+        canEdit
+        saving={minutesMutation.isPending}
+        persistHint={editing ? null : "Create the event afterwards to store these minutes"}
+        onSave={(minutes) => minutesMutation.mutate(minutes)}
+      />
 
       <Backdrop
         isOpen={typesModalOpen}

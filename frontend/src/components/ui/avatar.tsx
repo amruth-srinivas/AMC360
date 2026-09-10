@@ -1,13 +1,15 @@
 import { cn } from "../../lib/utils";
+import { useAuth } from "../../store/use-auth";
 import type { PresenceStatus } from "../../store/auth-types";
 import { getInitials, presenceMeta } from "./presence";
+import { useAuthenticatedImage } from "./use-authenticated-image";
 
 const AVATAR_PALETTE = [
   "bg-primary text-white",
-  "bg-indigo-500 text-white",
+  "bg-primary-dark text-white",
   "bg-teal-500 text-white",
-  "bg-purple-500 text-white",
   "bg-info text-white",
+  "bg-gray-700 text-white",
 ] as const;
 
 function hashName(name: string) {
@@ -20,6 +22,8 @@ function hashName(name: string) {
 
 export function UserAvatar({
   name,
+  userId,
+  hasAvatar,
   size = "sm",
   className,
   src,
@@ -27,12 +31,22 @@ export function UserAvatar({
   showPresence = false,
 }: {
   name: string;
+  userId?: number | null;
+  hasAvatar?: boolean;
   size?: "sm" | "md" | "lg";
   className?: string;
   src?: string | null;
   presence?: PresenceStatus | null;
   showPresence?: boolean;
 }) {
+  const { user, avatarVersion } = useAuth();
+  const version = userId && user?.id === userId ? avatarVersion : 0;
+  const fetched = useAuthenticatedImage(
+    !src && Boolean(userId) && hasAvatar !== false,
+    userId ? `/users/${userId}/avatar` : "",
+    version,
+  );
+  const imageSrc = src || fetched;
   const color = AVATAR_PALETTE[hashName(name) % AVATAR_PALETTE.length];
   const sizeClass =
     size === "lg" ? "h-16 w-16 text-lg" : size === "md" ? "h-8 w-8 text-xs" : "h-7 w-7 text-[11px]";
@@ -42,9 +56,9 @@ export function UserAvatar({
 
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
-      {src ? (
+      {imageSrc ? (
         <img
-          src={src}
+          src={imageSrc}
           alt=""
           className={cn("rounded-full object-cover", sizeClass)}
           aria-hidden

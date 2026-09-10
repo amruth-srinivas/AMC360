@@ -1,6 +1,7 @@
 """Issue APIs for managed delivery projects (Epics / Stories / Tasks / Bugs)."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -16,6 +17,7 @@ from app.schemas.common import (
     BoardRead,
     DevelopmentActivityLinkRequest,
     DevelopmentActivityRead,
+    IssueAttachmentRead,
     IssueCommentCreate,
     IssueCommentRead,
     IssueCreate,
@@ -28,24 +30,31 @@ from app.schemas.common import (
 from app.services.crud import get_required
 from app.services.development_activities import link_commits, list_activities, unlink_activity
 from app.services.issues import (
+    EXECUTABLE_TYPES,
+    add_issue_attachment,
     add_issue_comment,
     board_for_sprint,
     compute_progress_metrics,
     create_issue,
+    delete_issue_attachment,
     expand_issue_ancestors,
+    get_issue_attachment,
     get_issue_for_project,
     issue_assignee_map,
     issue_commit_count_map,
+    list_issue_attachments,
     list_issues,
     member_forbidden_status_change,
     rank_issue,
     soft_delete_issue,
     timeline_for_project,
+    to_issue_attachment_read,
     to_issue_read,
     update_issue,
     user_is_issue_assignee,
     user_names,
 )
+from app.services.storage import delete_object, get_object_bytes, upload_issue_attachment
 
 router = APIRouter(prefix="/projects/{project_id}/issues", tags=["issues"])
 
@@ -333,3 +342,114 @@ async def delete_development_activity(
     issue = await get_issue_for_project(db, project_id, issue_id)
     await unlink_activity(db, issue, activity_id)
     return MessageResponse(message="Development activity unlinked")
+
+
+_MAX_ISSUE_ATTACHMENT_BYTES = 15 * 1024 * 1024
+
+
+def _content_disposition(filename: str, *, inline: bool) -> str:
+    safe = filename.replace('"', "").replace("\r", " ").replace("\n", " ").strip() or "attachment"
+    kind = "inline" if inline else "attachment"
+    return f'{kind}; filename="{safe}"'
+
+
+def _is_inline_preview(content_type: str | None, filename: str) -> bool:
+    lower = (content_type or "").lower()
+    name = filename.lower()
+    return lower.startswith("image/") or name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"))
+
+
+@router.get("/{issue_id}/attachments", response_model=list[IssueAttachmentRead])
+async def get_attachments(
+    project_id: int,
+    issue_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[IssueAttachmentRead]:
+    await assert_project_access(project_id, current_user, db)
+    issue = await get_issue_for_project(db, project_id, issue_id)
+    items = await list_issue_attachments(db, issue.id)
+    names = await user_names(db, {item.uploaded_by for item in items})
+    return [to_issue_attachment_read(item, names.get(item.uploaded_by)) for item in items]
+
+
+@router.post("/{issue_id}/attachments", response_model=IssueAttachmentRead)
+async def upload_attachment(
+    project_id: int,
+    issue_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> IssueAttachmentRead:
+    await assert_project_access(project_id, current_user, db)
+    issue = await get_issue_for_project(db, project_id, issue_id)
+    if issue.type not in EXECUTABLE_TYPES:
+        raise HTTPException(status_code=400, detail="Attachments can only be added to tasks and bugs")
+    project = await get_required(db, Project, project_id)
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    if len(data) > _MAX_ISSUE_ATTACHMENT_BYTES:
+        raise HTTPException(status_code=400, detail="File is larger than 15 MB")
+    filename = (file.filename or "attachment").strip() or "attachment"
+    object_key = upload_issue_attachment(
+        project_no=project.project_no,
+        issue_key=issue.key,
+        filename=filename,
+        data=data,
+        content_type=file.content_type,
+    )
+    item = await add_issue_attachment(
+        db,
+        issue,
+        filename=filename,
+        object_key=object_key,
+        content_type=file.content_type,
+        size_bytes=len(data),
+        user_id=current_user.id,
+    )
+    return to_issue_attachment_read(item, current_user.name)
+
+
+@router.get("/{issue_id}/attachments/{attachment_id}/content")
+async def download_attachment(
+    project_id: int,
+    issue_id: int,
+    attachment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    await assert_project_access(project_id, current_user, db)
+    await get_issue_for_project(db, project_id, issue_id)
+    item = await get_issue_attachment(db, issue_id, attachment_id)
+    data, stored_type = get_object_bytes(item.object_key)
+    media_type = item.content_type or stored_type or "application/octet-stream"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": _content_disposition(
+                item.filename,
+                inline=_is_inline_preview(media_type, item.filename),
+            )
+        },
+    )
+
+
+@router.delete("/{issue_id}/attachments/{attachment_id}", response_model=MessageResponse)
+async def remove_attachment(
+    project_id: int,
+    issue_id: int,
+    attachment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    await assert_project_access(project_id, current_user, db)
+    await get_issue_for_project(db, project_id, issue_id)
+    item = await get_issue_attachment(db, issue_id, attachment_id)
+    if item.uploaded_by != current_user.id and not await is_project_manager(project_id, current_user, db):
+        raise HTTPException(status_code=403, detail="You can only remove attachments you uploaded")
+    object_key = item.object_key
+    await delete_issue_attachment(db, item)
+    delete_object(object_key)
+    return MessageResponse(message="Attachment removed")

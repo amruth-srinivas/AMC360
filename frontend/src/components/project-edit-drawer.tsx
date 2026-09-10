@@ -34,7 +34,7 @@ export function ProjectEditDrawer({
     queryKey: ["users-directory"],
     queryFn: () =>
       api.get<
-        Array<{ id: number; name: string; role: string; email: string; designation: string | null }>
+        Array<{ id: number; name: string; role: string; email: string; designation: string | null; has_avatar?: boolean }>
       >("/users/directory"),
     enabled: open,
   });
@@ -326,7 +326,7 @@ export function ProjectEditDrawer({
                                   form.setValue("team_lead_id", next[0], { shouldDirty: true });
                                 }}
                               />
-                              <UserAvatar name={user.name} size="sm" />
+                              <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} size="sm" />
                               <span className="min-w-0 truncate text-sm text-gray-800">{user.name}</span>
                             </label>
                           );
@@ -358,7 +358,7 @@ export function ProjectEditDrawer({
                                   form.setValue("member_ids", next, { shouldDirty: true });
                                 }}
                               />
-                              <UserAvatar name={user.name} size="sm" />
+                              <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} size="sm" />
                               <span className="min-w-0 truncate text-sm text-gray-800">{user.name}</span>
                             </label>
                           );

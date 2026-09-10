@@ -4,22 +4,10 @@ import interactionPlugin from "@fullcalendar/interaction";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
-import {
-  Bar,
-  BarChart,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { useForm, useFieldArray, Controller, type FieldErrors } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import {
-  CalendarClock,
   ClipboardList,
   FolderKanban,
   ShieldCheck,
@@ -164,6 +152,7 @@ type ProjectUserSummary = {
   email: string;
   designation: string | null;
   role: string;
+  has_avatar?: boolean;
 };
 
 type Project = {
@@ -463,36 +452,6 @@ function ListItem({ children, className }: { children: React.ReactNode; classNam
   );
 }
 
-function SummaryCard({
-  title,
-  value,
-  icon,
-  index = 0,
-}: {
-  title: string;
-  value: string | number;
-  icon: React.ReactNode;
-  index?: number;
-}) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.04 }}
-    >
-      <Card className="px-5 py-4">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-medium text-on-surface-variant">{title}</p>
-            <p className="mt-1 font-display text-2xl font-semibold text-surface-bright">{value}</p>
-          </div>
-          <div className="rounded-sm bg-primary/10 p-2 text-primary">{icon}</div>
-        </div>
-      </Card>
-    </motion.div>
-  );
-}
-
 function ticketStatusVariant(status: TicketRow["status"]): "danger" | "info" | "success" | "neutral" | "warning" {
   if (status === "open") return "danger";
   if (status === "in_progress") return "info";
@@ -552,7 +511,7 @@ export function LoginPage() {
   const { login } = useAuth();
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { identifier: "admin@example.com", password: "admin12345" },
+    defaultValues: { identifier: "", password: "" },
   });
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -585,23 +544,23 @@ export function LoginPage() {
         <div className="relative z-10 px-14 pb-16 xl:px-20">
           <div className="mb-5 h-px w-12 bg-primary" />
           <p className="mb-4 font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-primary-300">
-            Operations platform
+            Project & AMC management
           </p>
           <h1 className="max-w-2xl font-sans text-[2.75rem] font-bold leading-[1.15] tracking-tight text-white xl:text-5xl">
-            Support delivery,
+            Projects and maintenance,
             <br />
             under control.
           </h1>
           <p className="mt-5 max-w-lg font-sans text-[15px] leading-relaxed text-white/60">
-            Manage projects, tickets, reports, and approvals from a single workspace built for
-            modern operations teams.
+            Manage projects, AMCs, service schedules, reports, and approvals from a single
+            workspace.
           </p>
 
           <div className="mt-10 grid max-w-xl grid-cols-3 gap-6 border-t border-white/10 pt-8">
             {[
-              { label: "Tickets", value: "Tracked" },
-              { label: "Reports", value: "On schedule" },
-              { label: "Approvals", value: "Clear flow" },
+              { label: "Projects", value: "On track" },
+              { label: "AMCs", value: "Active" },
+              { label: "Maintenance", value: "Up to date" },
             ].map((item) => (
               <div key={item.label}>
                 <p className="text-[11px] font-medium uppercase tracking-wider text-white/40">
@@ -671,13 +630,7 @@ export function LoginPage() {
                     name={field.name}
                     value={field.value}
                     onBlur={field.onBlur}
-                    onChange={(event) => {
-                      const next =
-                        typeof event === "string"
-                          ? event
-                          : ((event as React.ChangeEvent<HTMLInputElement>).target?.value ?? "");
-                      field.onChange(next);
-                    }}
+                    onChange={field.onChange}
                   />
                 )}
               />
@@ -703,117 +656,6 @@ export function LoginPage() {
   );
 }
 
-export function DashboardPage() {
-  const tickets = useTickets();
-  const reports = useReports();
-  const approvals = useApprovals();
-  const events = useEvents();
-
-  const ticketData = tickets.data ?? [];
-  const reportData = reports.data ?? [];
-  const approvalData = approvals.data ?? [];
-  const eventData = events.data ?? [];
-
-  const ticketStatusChart = [
-    { name: "Open", value: ticketData.filter((item) => item.status === "open").length, color: "#ef4444" },
-    { name: "In Progress", value: ticketData.filter((item) => item.status === "in_progress").length, color: "#38bdf8" },
-    { name: "Resolved", value: ticketData.filter((item) => item.status === "resolved").length, color: "#34d399" },
-    { name: "Closed", value: ticketData.filter((item) => item.status === "closed").length, color: "#9ca3af" },
-  ];
-
-  const reportChart = [
-    { name: "On Time", value: reportData.filter((item) => item.status === "approved").length },
-    { name: "Late / Pending", value: reportData.filter((item) => item.status !== "approved").length },
-  ];
-
-  return (
-    <div>
-      <PageHeader
-        title="Dashboard"
-        description="A compact view of workload, approvals, and scheduled activity."
-      />
-      <div className="space-y-6">
-      <div className="grid gap-4 lg:grid-cols-4">
-        <SummaryCard
-          title="Open Tickets"
-          value={ticketData.filter((item) => item.status !== "closed").length}
-          icon={<Ticket className="h-5 w-5" />}
-          index={1}
-        />
-        <SummaryCard
-          title="Pending Approvals"
-          value={approvalData.filter((item) => item.status === "pending").length}
-          icon={<ShieldCheck className="h-5 w-5" />}
-          index={2}
-        />
-        <SummaryCard title="Reports" value={reportData.length} icon={<ClipboardList className="h-5 w-5" />} index={3} />
-        <SummaryCard
-          title="Upcoming Events"
-          value={eventData.length}
-          icon={<CalendarClock className="h-5 w-5" />}
-          index={4}
-        />
-      </div>
-      <div className="grid gap-4 xl:grid-cols-[1.2fr_1fr_1fr]">
-        <Card className="px-5 py-4">
-          <div className="mb-3 flex items-center justify-between">
-            <SectionTitle>Pending approvals</SectionTitle>
-            <Link className="text-sm font-medium text-primary hover:text-primary/80" to="/projects">
-              View projects
-            </Link>
-          </div>
-          <div className="grid gap-3">
-            {approvalData.slice(0, 5).map((item) => (
-              <ListItem key={item.id}>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-mono text-[10px] text-surface-bright">
-                    {item.entity_type} #{item.entity_id}
-                  </span>
-                  <Badge variant={approvalVariant(item.status)} pulse={item.status === "pending"} format>
-                    {item.status}
-                  </Badge>
-                </div>
-              </ListItem>
-            ))}
-            {!approvalData.length ? (
-              <p className="text-sm text-on-surface-variant">No approvals are pending right now.</p>
-            ) : null}
-          </div>
-        </Card>
-        <Card className="px-5 py-4">
-          <SectionTitle>Ticket status</SectionTitle>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={ticketStatusChart} dataKey="value" innerRadius={60} outerRadius={88}>
-                  {ticketStatusChart.map((entry) => (
-                    <Cell key={entry.name} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-        <Card className="px-5 py-4">
-          <SectionTitle>Report timeliness</SectionTitle>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={reportChart}>
-                <XAxis dataKey="name" tick={{ fill: "#6b7280", fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fill: "#6b7280", fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="value" fill="#0284c7" radius={[2, 2, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-      </div>
-      </div>
-    </div>
-  );
-}
-
 export { ProjectsPage } from "../components/projects-page";
 
 export function ProjectDetailPage() {
@@ -821,6 +663,7 @@ export function ProjectDetailPage() {
   const projectId = Number(id);
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const projects = useProjects();
@@ -839,10 +682,25 @@ export function ProjectDetailPage() {
   });
 
   type ProjectTab = "details" | "tickets" | "reports" | "calendar" | "approvals" | "issues" | "releases";
-  const [activeTab, setActiveTab] = useState<ProjectTab>(() =>
-    location.pathname.includes("/releases") ? "releases" : "details",
-  );
-  const [issuesFocusId, setIssuesFocusId] = useState<number | null>(null);
+  const [activeTab, setActiveTab] = useState<ProjectTab>(() => {
+    if (location.pathname.includes("/releases")) return "releases";
+    const tab = new URLSearchParams(location.search).get("tab");
+    if (
+      tab === "tickets" ||
+      tab === "reports" ||
+      tab === "calendar" ||
+      tab === "approvals" ||
+      tab === "issues" ||
+      tab === "releases"
+    ) {
+      return tab;
+    }
+    return "details";
+  });
+  const [issuesFocusId, setIssuesFocusId] = useState<number | null>(() => {
+    const issue = Number(new URLSearchParams(location.search).get("issue"));
+    return Number.isFinite(issue) && issue > 0 ? issue : null;
+  });
   const [reportsFocusFolderId, setReportsFocusFolderId] = useState<number | null>(null);
   const [managedConfirmOpen, setManagedConfirmOpen] = useState(false);
   const [managedPassword, setManagedPassword] = useState("");
@@ -905,6 +763,17 @@ export function ProjectDetailPage() {
       setActiveTab("details");
     }
   }, [activeTab, canManageReports]);
+
+  useEffect(() => {
+    const tab = searchParams.get("tab");
+    const issue = Number(searchParams.get("issue"));
+    if (location.pathname.includes("/releases")) return;
+    if (tab === "issues" && hasProjectManagement) setActiveTab("issues");
+    if (tab === "tickets" || tab === "reports" || tab === "calendar") setActiveTab(tab);
+    if (tab === "approvals" && canManageReports) setActiveTab("approvals");
+    if (tab === "releases" && showReleasesTab) setActiveTab("releases");
+    if (Number.isFinite(issue) && issue > 0) setIssuesFocusId(issue);
+  }, [searchParams, location.pathname, hasProjectManagement, canManageReports, showReleasesTab]);
 
   useEffect(() => {
     if (!location.pathname.includes("/releases")) return;
@@ -1231,7 +1100,7 @@ export function ProjectDetailPage() {
                     <div className="space-y-3">
                       {teamLeads.map((lead) => (
                         <div key={lead.id} className="flex items-center gap-3">
-                          <UserAvatar name={lead.name} size="md" />
+                          <UserAvatar name={lead.name} userId={lead.id} hasAvatar={lead.has_avatar} size="md" />
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-gray-900">{lead.name}</p>
                             <p className="truncate text-xs text-gray-500">{lead.designation || lead.email}</p>
@@ -1256,7 +1125,7 @@ export function ProjectDetailPage() {
                     <div className="space-y-2.5">
                       {members.map((member) => (
                         <div key={member.id} className="flex items-center gap-3">
-                          <UserAvatar name={member.name} />
+                          <UserAvatar name={member.name} userId={member.id} hasAvatar={member.has_avatar} />
                           <div className="min-w-0">
                             <p className="truncate text-sm font-medium text-gray-900">{member.name}</p>
                             <p className="truncate text-xs text-gray-500">{member.designation || member.email}</p>
@@ -1544,9 +1413,7 @@ export function ProjectDetailPage() {
               <FormField label="Your password" icon={Lock}>
                 <PasswordInput
                   value={managedPassword}
-                  onChange={(next) =>
-                    setManagedPassword(typeof next === "string" ? next : String(next ?? ""))
-                  }
+                  onChange={setManagedPassword}
                   autoComplete="current-password"
                   placeholder="Confirm with your password"
                   onKeyDown={(e) => {
@@ -2210,6 +2077,7 @@ export function AdminUsersPage() {
           designation: string | null;
           role: string;
           is_active: boolean;
+          has_avatar?: boolean;
         }>
       >("/users"),
   });
@@ -2302,10 +2170,8 @@ export function AdminUsersPage() {
 
   function onSubmit(values: z.infer<typeof userSchema>) {
     if (editingUser) {
-      const payload = { ...values };
-      if (!payload.password) {
-        delete payload.password;
-      }
+      const { password, ...rest } = values;
+      const payload: Partial<z.infer<typeof userSchema>> = password ? values : rest;
       updateMutation.mutate({ id: editingUser.id, values: payload });
       return;
     }
@@ -2353,7 +2219,7 @@ export function AdminUsersPage() {
                   <TableRow key={item.id}>
                     <TableCell className="font-medium text-gray-900">
                       <div className="flex items-center gap-2.5">
-                        <UserAvatar name={item.name} />
+                        <UserAvatar name={item.name} userId={item.id} hasAvatar={item.has_avatar} />
                         <span>{item.name}</span>
                       </div>
                     </TableCell>
@@ -2549,7 +2415,7 @@ export function AdminProjectsPage() {
   const users = useQuery({
     queryKey: ["users"],
     queryFn: () =>
-      api.get<Array<{ id: number; name: string; role: string; email: string; designation: string | null }>>(
+      api.get<Array<{ id: number; name: string; role: string; email: string; designation: string | null; has_avatar?: boolean }>>(
         "/users",
       ),
   });
@@ -3155,7 +3021,7 @@ export function AdminProjectsPage() {
                                     form.setValue("team_lead_id", next[0], { shouldDirty: true });
                                   }}
                                 />
-                                <UserAvatar name={user.name} />
+                                <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} />
                                 <div className="min-w-0 flex-1">
                                   <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
                                   <p className="truncate text-[11px] text-gray-500">
@@ -3201,7 +3067,7 @@ export function AdminProjectsPage() {
                                     form.setValue("member_ids", next, { shouldDirty: true });
                                   }}
                                 />
-                                <UserAvatar name={user.name} />
+                                <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} />
                                 <div className="min-w-0 flex-1">
                                   <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
                                   <p className="truncate text-[11px] text-gray-500">

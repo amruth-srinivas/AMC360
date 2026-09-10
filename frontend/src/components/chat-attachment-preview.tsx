@@ -10,16 +10,14 @@ function isVideoDocument(contentType: string | null | undefined, filename: strin
 }
 
 type ChatAttachmentPreviewProps = {
-  ticketId: number;
-  attachmentId: number;
+  contentPath: string;
   filename: string;
   contentType?: string | null;
   onDownload: () => void;
 };
 
 export function ChatAttachmentPreview({
-  ticketId,
-  attachmentId,
+  contentPath,
   filename,
   contentType,
   onDownload,
@@ -40,7 +38,7 @@ export function ChatAttachmentPreview({
     setBlobUrl(null);
 
     void api
-      .getBlob(`/tickets/${ticketId}/attachments/${attachmentId}/content`)
+      .getBlob(contentPath)
       .then((blob) => {
         if (!active) return;
         objectUrl = URL.createObjectURL(blob);
@@ -57,7 +55,7 @@ export function ChatAttachmentPreview({
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [ticketId, attachmentId]);
+  }, [contentPath]);
 
   if (loading) {
     return (

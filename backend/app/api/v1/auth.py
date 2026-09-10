@@ -28,6 +28,20 @@ def _to_user_read(user: User) -> UserRead:
     return UserRead.model_validate(user)
 
 
+AVATAR_NO_STORE = {
+    "Cache-Control": "private, no-store, max-age=0, must-revalidate",
+    "Pragma": "no-cache",
+}
+
+
+def avatar_file_response(user: User) -> Response:
+    if not user.avatar_object_key:
+        raise HTTPException(status_code=404, detail="No profile photo")
+    data, stored_type = get_object_bytes(user.avatar_object_key)
+    media_type = user.avatar_content_type or stored_type or "image/jpeg"
+    return Response(content=data, media_type=media_type, headers=AVATAR_NO_STORE)
+
+
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> TokenResponse:
     identifier = payload.identifier.strip()
@@ -135,12 +149,4 @@ async def delete_my_avatar(
 
 @router.get("/me/avatar")
 async def get_my_avatar(current_user: User = Depends(get_current_user)) -> Response:
-    if not current_user.avatar_object_key:
-        raise HTTPException(status_code=404, detail="No profile photo")
-    data, stored_type = get_object_bytes(current_user.avatar_object_key)
-    media_type = current_user.avatar_content_type or stored_type or "image/jpeg"
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={"Cache-Control": "private, max-age=300"},
-    )
+    return avatar_file_response(current_user)

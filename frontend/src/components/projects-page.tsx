@@ -72,6 +72,7 @@ type ProjectUserSummary = {
   email: string;
   designation: string | null;
   role: string;
+  has_avatar?: boolean;
 };
 
 type ProjectDocument = {

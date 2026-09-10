@@ -202,7 +202,9 @@ def test_github_management_roles():
     with pytest.raises(HTTPException) as exc:
         assert_can_manage_github(member)
     assert exc.value.status_code == 403
-    assert_can_manage_github(lead)
+    with pytest.raises(HTTPException) as lead_exc:
+        assert_can_manage_github(lead)
+    assert lead_exc.value.status_code == 403
     assert_can_manage_github(admin)
 
 

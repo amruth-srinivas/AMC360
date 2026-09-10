@@ -60,6 +60,11 @@ import {
 import { typeTextLive } from "./type-text-live";
 import { ProjectIssuesGanttTimeline } from "./project-issues-gantt-timeline";
 import { IssueDevelopmentActivity } from "./issue-development-activity";
+import {
+  IssueAttachmentsSection,
+  PendingAttachmentPicker,
+  uploadIssueAttachments,
+} from "./issue-attachments";
 import { Backdrop } from "./tailgrids/core/overlay";
 import { UserAvatar } from "./ui/avatar";
 import { Badge } from "./ui/badge";
@@ -153,6 +158,7 @@ type ProjectMember = {
   id: number;
   name: string;
   email: string;
+  has_avatar?: boolean;
 };
 
 const BOARD_COLUMNS: Array<{ status: IssueStatus; label: string; className: string }> = [
@@ -694,8 +700,9 @@ function issueAssigneeNames(issue: Issue): string[] {
 }
 
 function AssigneeAvatar({ issue }: { issue: Issue }) {
+  const ids = issueAssigneeIds(issue);
   const names = issueAssigneeNames(issue);
-  if (names.length === 0) {
+  if (names.length === 0 && ids.length === 0) {
     return (
       <span
         className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-300"
@@ -705,14 +712,19 @@ function AssigneeAvatar({ issue }: { issue: Issue }) {
       </span>
     );
   }
-  const extra = names.length - 3;
+  const extra = Math.max(ids.length, names.length) - 3;
+  const count = Math.max(ids.length, names.length);
   return (
     <span className="inline-flex items-center" title={names.join(", ")}>
-      {names.slice(0, 3).map((name, index) => (
-        <span key={`${name}-${index}`} className={cn(index > 0 && "-ml-1.5")}>
-          <UserAvatar name={name} size="sm" />
-        </span>
-      ))}
+      {Array.from({ length: Math.min(count, 3) }).map((_, index) => {
+        const id = ids[index];
+        const name = names[index] || "User";
+        return (
+          <span key={`${id ?? name}-${index}`} className={cn(index > 0 && "-ml-1.5")}>
+            <UserAvatar name={name} userId={id} size="sm" />
+          </span>
+        );
+      })}
       {extra > 0 ? (
         <span className="-ml-1.5 inline-flex h-6 min-w-6 items-center justify-center rounded-full border border-white bg-gray-100 px-1 text-[10px] font-medium text-gray-600">
           +{extra}
@@ -798,7 +810,7 @@ function MemberSelect({
             <span className="inline-flex items-center">
               {selected.slice(0, 3).map((m, index) => (
                 <span key={m.id} className={cn(index > 0 && "-ml-1.5")}>
-                  <UserAvatar name={m.name} size="sm" />
+                  <UserAvatar name={m.name} userId={m.id} hasAvatar={m.has_avatar} size="sm" />
                 </span>
               ))}
             </span>
@@ -849,7 +861,7 @@ function MemberSelect({
                   className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-primary/[0.04]"
                   onClick={() => toggle(m.id)}
                 >
-                  <UserAvatar name={m.name} size="sm" />
+                  <UserAvatar name={m.name} userId={m.id} hasAvatar={m.has_avatar} size="sm" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-gray-900">{m.name}</span>
                     <span className="block truncate text-[11px] text-gray-400">{m.email}</span>
@@ -1481,7 +1493,7 @@ function EpicTreeIssueRow({
   parentRef?: string;
   epicColor: string;
   onOpen: (id: number) => void;
-  onDelete: (issue: Issue) => void;
+  onDelete?: (issue: Issue) => void;
   leading?: ReactNode;
 }) {
   const showProgress = tier === "story" && (issue.child_count ?? 0) > 0;
@@ -1573,17 +1585,19 @@ function EpicTreeIssueRow({
           <Badge variant={priorityVariant(issue.priority)}>{issue.priority}</Badge>
           <AssigneeAvatar issue={issue} />
         </button>
-        <button
-          type="button"
-          title="Delete"
-          className="rounded-md p-1.5 text-gray-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete(issue);
-          }}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+        {onDelete ? (
+          <button
+            type="button"
+            title="Delete"
+            className="rounded-md p-1.5 text-gray-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100 focus:opacity-100"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(issue);
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -2323,6 +2337,7 @@ function CreateIssueDialog({
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [description, setDescription] = useState("");
+  const [attachments, setAttachments] = useState<File[]>([]);
   const [epicColor, setEpicColor] = useState(EPIC_COLORS[0]);
   const [demoTyping, setDemoTyping] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -2368,6 +2383,7 @@ function CreateIssueDialog({
     setStartDate(null);
     setDueDate(null);
     setDescription("");
+    setAttachments([]);
     setEpicColor(EPIC_COLORS[0]);
     setDemoTyping(false);
     if (!nonModal) {
@@ -2402,10 +2418,13 @@ function CreateIssueDialog({
     if (type === "story") {
       setSprintId(null);
     }
+    if (type !== "task" && type !== "bug") {
+      setAttachments([]);
+    }
   }, [type]);
 
   const createMutation = useMutation({
-    mutationFn: (payload?: {
+    mutationFn: async (payload?: {
       title: string;
       type: IssueType;
       description: string | null;
@@ -2455,10 +2474,30 @@ function CreateIssueDialog({
         start_date: startDate,
         due_date: dueDate,
       };
-      return api.post<Issue>(`/projects/${projectId}/issues`, body);
+      const issue = await api.post<Issue>(`/projects/${projectId}/issues`, body);
+      const pending = body.type === "task" || body.type === "bug" ? attachments : [];
+      if (pending.length === 0) {
+        return { attached: 0 };
+      }
+      try {
+        await uploadIssueAttachments(projectId, issue.id, pending);
+        return { attached: pending.length };
+      } catch (error) {
+        return {
+          attached: 0,
+          attachError:
+            error instanceof Error
+              ? error.message
+              : "Some attachments failed to upload",
+        };
+      }
     },
-    onSuccess: () => {
-      toast.success("Issue created");
+    onSuccess: (result) => {
+      if (result.attachError) {
+        toast.error(`Issue created, but attachments failed: ${result.attachError}`);
+      } else {
+        toast.success(result.attached ? "Issue created with attachments" : "Issue created");
+      }
       onCreated();
       onClose();
     },
@@ -2995,6 +3034,10 @@ function CreateIssueDialog({
               </div>
             </div>
 
+            {type === "task" || type === "bug" ? (
+              <PendingAttachmentPicker files={attachments} onChange={setAttachments} />
+            ) : null}
+
             <div data-tour="issues-create-description">
               <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
                 Description
@@ -3382,7 +3425,7 @@ function IssueDetailDrawer({
                 <div>
                   <p className="mb-1.5 text-[11px] text-gray-400">Reporter</p>
                   <div className="flex h-10 items-center gap-2 rounded-lg border border-gray-100 bg-gray-50 px-2.5 text-sm text-gray-600">
-                    <UserAvatar name={issue.reporter_name || "User"} size="sm" />
+                    <UserAvatar name={issue.reporter_name || "User"} userId={issue.reporter_id} size="sm" />
                     <span className="truncate">{issue.reporter_name || "—"}</span>
                   </div>
                 </div>
@@ -3470,6 +3513,14 @@ function IssueDetailDrawer({
                     </div>
                   </div>
                 </>
+              ) : null}
+              {issue.type === "task" || issue.type === "bug" ? (
+                <IssueAttachmentsSection
+                  projectId={projectId}
+                  issueId={issueId}
+                  currentUserId={user?.id}
+                  canManage={canManage}
+                />
               ) : null}
               <div>
                 <p className="mb-1.5 text-[11px] text-gray-400">Labels</p>
@@ -5303,7 +5354,7 @@ function BoardViewFixed({
                 assigneeFilter === m.id ? "ring-2 ring-primary" : "",
               )}
             >
-              <UserAvatar name={m.name} size="sm" />
+              <UserAvatar name={m.name} userId={m.id} hasAvatar={m.has_avatar} size="sm" />
             </button>
           ))}
         </div>

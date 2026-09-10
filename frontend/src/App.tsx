@@ -19,13 +19,13 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate 
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { DashboardPage } from "./components/dashboard-page";
 import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
 import { GitHubIntegrationsPage } from "./components/github-integrations-page";
 import { BrandWordmark } from "./components/brand-mark";
 import { UserAvatar } from "./components/ui/avatar";
 import { presenceMeta } from "./components/ui/presence";
-import { useAuthenticatedImage } from "./components/ui/use-authenticated-image";
 import { AuthProvider } from "./store/auth-provider";
 import { useAuth } from "./store/use-auth";
 import { cn } from "./lib/utils";
@@ -35,7 +35,6 @@ import {
   AdminUsersPage,
   ApprovalsPage,
   CalendarPage,
-  DashboardPage,
   LoginPage,
   NewReportPage,
   ProjectDetailPage,
@@ -65,7 +64,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
 function IntegrationRoute({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  if (user?.role !== "admin" && user?.role !== "team_lead") {
+  if (user?.role !== "admin") {
     return <Navigate to="/dashboard" replace />;
   }
   return <>{children}</>;
@@ -157,14 +156,9 @@ function AdminMenu({
 }
 
 function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
-  const { user, logout, avatarVersion } = useAuth();
+  const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const avatarSrc = useAuthenticatedImage(
-    Boolean(user?.has_avatar),
-    "/auth/me/avatar",
-    avatarVersion,
-  );
   const presence = presenceMeta(user?.status_presence);
 
   useEffect(() => {
@@ -208,8 +202,9 @@ function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
       >
         <UserAvatar
           name={user.name}
+          userId={user.id}
+          hasAvatar={user.has_avatar}
           size="md"
-          src={avatarSrc}
           presence={user.status_presence}
           showPresence
         />
@@ -223,8 +218,9 @@ function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
             <div className="flex items-center gap-2.5">
               <UserAvatar
                 name={user.name}
+                userId={user.id}
+                hasAvatar={user.has_avatar}
                 size="md"
-                src={avatarSrc}
                 presence={user.status_presence}
                 showPresence
               />
@@ -456,13 +452,6 @@ function AppLayout() {
               )}
             </nav>
             {user?.role === "admin" ? <AdminMenu items={adminItems} pathname={pathname} /> : null}
-            {user?.role === "team_lead" ? (
-              <NavLink
-                to="/admin/integrations"
-                label="Integrations"
-                active={pathname.startsWith("/admin/integrations")}
-              />
-            ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">

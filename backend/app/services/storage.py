@@ -170,6 +170,30 @@ def upload_ticket_attachment(
     return object_key
 
 
+def upload_issue_attachment(
+    *,
+    project_no: str,
+    issue_key: str,
+    filename: str,
+    data: bytes,
+    content_type: str | None = None,
+) -> str:
+    """Upload an issue reference file and return the object key."""
+    ensure_bucket()
+    safe_name = _safe_filename(filename)
+    safe_issue = re.sub(r"[^A-Za-z0-9._-]+", "-", issue_key.strip())[:32] or "issue"
+    object_key = f"projects/{project_no}/issues/{safe_issue}/{uuid.uuid4().hex}_{safe_name}"
+    client = get_minio_client()
+    client.put_object(
+        _bucket_name(),
+        object_key,
+        io.BytesIO(data),
+        length=len(data),
+        content_type=content_type or "application/octet-stream",
+    )
+    return object_key
+
+
 def upload_user_avatar(
     *,
     user_id: int,

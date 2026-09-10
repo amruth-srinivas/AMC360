@@ -19,7 +19,7 @@ from app.services.github import github_status, list_branches, list_commits, refr
 
 router = APIRouter(prefix="/github", tags=["github"])
 
-_manage = require_roles(RoleEnum.ADMIN, RoleEnum.TEAM_LEAD)
+_manage = require_roles(RoleEnum.ADMIN)
 
 
 def _repo_read(repo: GitHubRepository) -> GitHubRepositoryRead:

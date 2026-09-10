@@ -1714,8 +1714,8 @@ export function ProjectReportLibrary({
                 <Textarea
                   rows={2}
                   value={typeForm.description}
-                  onChange={(value) =>
-                    setTypeForm((current) => ({ ...current, description: String(value) }))
+                  onChange={(value: string) =>
+                    setTypeForm((current) => ({ ...current, description: value }))
                   }
                   placeholder="What belongs in this folder"
                 />
@@ -1878,8 +1878,8 @@ export function ProjectReportLibrary({
                 <Textarea
                   rows={2}
                   value={uploadForm.notes}
-                  onChange={(value) =>
-                    setUploadForm((current) => ({ ...current, notes: String(value) }))
+                  onChange={(value: string) =>
+                    setUploadForm((current) => ({ ...current, notes: value }))
                   }
                   placeholder="Optional"
                 />

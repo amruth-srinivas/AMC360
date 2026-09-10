@@ -4,6 +4,7 @@ from app.api.v1 import (
     approvals,
     auth,
     calendar,
+    dashboard,
     db_monitoring,
     github,
     health_checks,
@@ -22,6 +23,7 @@ from app.api.v1 import (
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
+api_router.include_router(dashboard.router)
 api_router.include_router(users.router)
 api_router.include_router(report_library.router)
 api_router.include_router(projects.router)

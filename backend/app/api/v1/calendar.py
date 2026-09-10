@@ -26,6 +26,7 @@ from app.schemas.common import (
     CalendarEventTypeConfigRead,
     CalendarEventTypeConfigUpdate,
     CalendarEventUpdate,
+    EventMinutes,
     MessageResponse,
 )
 from app.services.crud import (
@@ -268,6 +269,82 @@ async def accept_event(
         attendee.accepted_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(row)
+    return await _to_event_read(db, row)
+
+
+_MAX_MINUTE_POINTS = 80
+
+
+def _clean_minutes(payload: EventMinutes, user: User) -> dict:
+    discussion = [
+        {"id": item.id, "text": item.text.strip()}
+        for item in payload.discussion
+        if item.text.strip()
+    ][:_MAX_MINUTE_POINTS]
+    decisions = [
+        {"id": item.id, "text": item.text.strip()}
+        for item in payload.decisions
+        if item.text.strip()
+    ][:_MAX_MINUTE_POINTS]
+    actions = []
+    for item in payload.actions:
+        if not item.text.strip():
+            continue
+        names = [name.strip() for name in (item.owner_names or []) if name.strip()]
+        ids = list(item.owner_ids or [])
+        if not names and item.owner_name and item.owner_name.strip():
+            names = [item.owner_name.strip()]
+        if not ids and item.owner_id:
+            ids = [item.owner_id]
+        actions.append(
+            {
+                "id": item.id,
+                "text": item.text.strip(),
+                "owner_id": ids[0] if ids else None,
+                "owner_name": names[0] if names else None,
+                "owner_ids": ids[:20],
+                "owner_names": names[:20],
+                "due": item.due or None,
+            }
+        )
+        if len(actions) >= _MAX_MINUTE_POINTS:
+            break
+    seen: set[str] = set()
+    attendees: list[str] = []
+    for name in payload.attendees or []:
+        cleaned = name.strip()
+        key = cleaned.lower()
+        if not cleaned or key in seen:
+            continue
+        seen.add(key)
+        attendees.append(cleaned)
+        if len(attendees) >= _MAX_MINUTE_POINTS:
+            break
+    return {
+        "discussion": discussion,
+        "decisions": decisions,
+        "actions": actions,
+        "attendees": attendees,
+        "notes": (payload.notes or "").strip(),
+        "updated_at": datetime.now(UTC).isoformat(),
+        "updated_by_id": user.id,
+        "updated_by_name": user.name,
+    }
+
+
+@router.put("/{event_id}/minutes", response_model=CalendarEventRead)
+async def save_event_minutes(
+    event_id: int,
+    payload: EventMinutes,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CalendarEventRead:
+    row = await get_required(db, CalendarEvent, event_id)
+    await _assert_event_project_access(row, current_user, db)
+    row.minutes = _clean_minutes(payload, current_user)
+    flag_modified(row, "minutes")
+    await db.commit()
+    await db.refresh(row)
     return await _to_event_read(db, row)
 
 

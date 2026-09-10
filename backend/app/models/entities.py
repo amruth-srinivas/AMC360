@@ -602,6 +602,7 @@ class CalendarEvent(Base):
     )
     color: Mapped[str | None] = mapped_column(String(32), nullable=True)
     meeting_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    minutes: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     is_milestone: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updates: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     milestones: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
@@ -811,6 +812,21 @@ class IssueComment(Base):
     issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id"), nullable=False, index=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class IssueAttachment(Base):
+    __tablename__ = "issue_attachments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    issue_id: Mapped[int] = mapped_column(ForeignKey("issues.id", ondelete="CASCADE"), nullable=False, index=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    content_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uploaded_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

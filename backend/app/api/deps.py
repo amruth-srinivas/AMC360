@@ -120,8 +120,8 @@ async def assert_can_manage_report_library(
 
 
 def assert_can_manage_github(current_user: User) -> None:
-    if current_user.role not in {RoleEnum.ADMIN, RoleEnum.TEAM_LEAD}:
+    if current_user.role != RoleEnum.ADMIN:
         raise HTTPException(
             status_code=403,
-            detail="Only an admin or team lead can manage the GitHub integration",
+            detail="Only an admin can manage the GitHub integration",
         )

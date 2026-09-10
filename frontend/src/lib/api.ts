@@ -51,7 +51,10 @@ async function requestBlob(path: string): Promise<Blob> {
     headers.set("Authorization", `Bearer ${authToken}`);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, { headers });
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    headers,
+    cache: "no-store",
+  });
   if (!response.ok) {
     const detail = await response.text();
     throw new Error(detail || "Request failed");
