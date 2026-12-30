@@ -1,8 +1,9 @@
+import { NativeInput } from "./ui/controls";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, GitCommitHorizontal, Loader2, Plus, Unlink, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 
 import type {
   DevelopmentActivity,
@@ -476,7 +477,7 @@ function LinkActivityModal({
                             linked ? "cursor-not-allowed opacity-50" : "hover:bg-gray-50",
                           )}
                         >
-                          <input
+                          <NativeInput
                             type="checkbox"
                             className="mt-1"
                             checked={checked}
@@ -516,7 +517,7 @@ function LinkActivityModal({
 
           {onSendToReview ? (
             <label className="mt-4 flex items-start gap-2 text-sm text-gray-700">
-              <input
+              <NativeInput
                 type="checkbox"
                 className="mt-0.5"
                 checked={moveToReview}

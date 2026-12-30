@@ -1,23 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
-import {
-  AlertTriangle,
-  ArrowRight,
-  Bug,
-  CalendarClock,
-  ClipboardList,
-  FolderKanban,
-  Inbox,
-  ListTodo,
-  ShieldCheck,
-  Ticket,
-} from "lucide-react";
-import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Column } from "primereact/column";
+import { DataTable } from "primereact/datatable";
+import { Message } from "primereact/message";
+import { Skeleton } from "primereact/skeleton";
+import { useMemo, type ReactNode } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { api } from "../lib/api";
+import { PROJECT_STATUS, projectStatus, type ProjectStatus } from "../lib/project-status";
 import { cn, formatLabel } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
+import type { MaintenanceTicket } from "./ticket-detail-panel";
+import { Badge, type BadgeVariant } from "./ui/badge";
+import { Button } from "./ui/button";
+import { EmptyState, PageHeader, Section } from "./ui/card";
+import { BarChart, CHART_COLORS, DoughnutChart, TrendChart, type Slice } from "./ui/charts";
 
 type WorkKind = "issue" | "ticket";
 
@@ -101,19 +98,14 @@ type DashboardPayload = {
   amc_alerts: DashboardProjectItem[];
 };
 
-const WORK_LIMIT = 5;
-const SIDE_LIMIT = 3;
-const PROJECT_LIMIT = 4;
+const WORK_LIMIT = 8;
+const SIDE_LIMIT = 5;
 
 function greeting() {
   const hour = new Date().getHours();
   if (hour < 12) return "Good morning";
   if (hour < 17) return "Good afternoon";
   return "Good evening";
-}
-
-function firstName(name: string) {
-  return name.trim().split(/\s+/)[0] || name;
 }
 
 function workHref(item: DashboardWorkItem) {
@@ -125,496 +117,384 @@ function formatDue(value: string | null) {
   if (!value) return null;
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
   if (!year || !month || !day) return null;
-  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(
-    new Date(year, month - 1, day),
-  );
+  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(new Date(year, month - 1, day));
 }
 
-function formatWhen(value: string) {
-  return new Intl.DateTimeFormat("en-IN", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(new Date(value));
+function workIcon(item: DashboardWorkItem) {
+  if (item.kind === "ticket") return { icon: "pi pi-ticket", color: "text-[#b7791f]", label: "Ticket" };
+  if (item.type === "bug") return { icon: "pi pi-exclamation-circle", color: "text-[#c8453b]", label: "Bug" };
+  return { icon: "pi pi-check-square", color: "text-[#2563eb]", label: formatLabel(item.type) };
 }
 
-function roleCopy(role: DashboardPayload["role"], isLead: boolean) {
-  if (role === "admin") return "A quiet view of what needs you today.";
-  if (isLead || role === "team_lead") return "Your work first, then anything waiting on you.";
-  return "Just what is assigned to you.";
+function DueCell({ item }: { item: DashboardWorkItem }) {
+  if (item.due_bucket === "overdue") return <Badge variant="danger">Overdue · {formatDue(item.due_date)}</Badge>;
+  if (item.due_bucket === "today") return <Badge variant="warning">Today</Badge>;
+  return <span className="whitespace-nowrap text-gray-600">{formatDue(item.due_date) ?? "—"}</span>;
 }
 
-function workTone(item: DashboardWorkItem) {
-  if (item.kind === "ticket") return { wrap: "bg-amber-50 text-amber-700", chip: "bg-amber-50 text-amber-700" };
-  if (item.type === "bug") return { wrap: "bg-rose-50 text-rose-600", chip: "bg-rose-50 text-rose-700" };
-  return { wrap: "bg-sky-50 text-sky-700", chip: "bg-sky-50 text-sky-700" };
+function priorityTone(priority: string | null): BadgeVariant {
+  if (priority === "P0" || priority === "P1") return "danger";
+  if (priority === "P2") return "warning";
+  return "neutral";
 }
 
-function dueTone(bucket: DashboardWorkItem["due_bucket"]) {
-  if (bucket === "overdue") return "bg-rose-50 text-rose-700";
-  if (bucket === "today") return "bg-amber-50 text-amber-700";
-  if (bucket === "soon") return "bg-teal-50 text-teal-700";
-  return "bg-slate-50 text-slate-500";
-}
-
-function dueLabel(bucket: DashboardWorkItem["due_bucket"], dueDate: string | null) {
-  if (bucket === "overdue") return "Overdue";
-  if (bucket === "today") return "Today";
-  return formatDue(dueDate);
-}
-
-function statusLabel(status: string) {
-  return status.replace(/_/g, " ");
+function reportTone(status: string): BadgeVariant {
+  if (status === "approved") return "success";
+  if (status === "rejected") return "danger";
+  if (status === "submitted") return "info";
+  return "neutral";
 }
 
 function WorkRow({ item }: { item: DashboardWorkItem }) {
-  const Icon = item.kind === "ticket" ? Ticket : item.type === "bug" ? Bug : ListTodo;
-  const tone = workTone(item);
-  const due = dueLabel(item.due_bucket, item.due_date);
+  const meta = workIcon(item);
   return (
-    <Link
-      to={workHref(item)}
-      className="group flex items-center gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-    >
-      <span className={cn("inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", tone.wrap)}>
-        <Icon className="h-3.5 w-3.5" />
-      </span>
+    <Link to={workHref(item)} className="ui-row">
+      <i className={cn(meta.icon, meta.color, "text-[13px]")} title={meta.label} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-gray-800 group-hover:text-gray-950">
-          {item.title}
-        </span>
-        <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-gray-400">
-          <span className="font-mono text-primary/80">{item.key}</span>
-          <span>·</span>
-          <span className="truncate">{item.project_name}</span>
+        <span className="block truncate text-[13px] font-medium text-gray-900">{item.title}</span>
+        <span className="block truncate text-xs text-gray-500">
+          <span className="font-mono text-[11px]">{item.key}</span> · {item.project_name}
         </span>
       </span>
-      {due ? (
-        <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold", dueTone(item.due_bucket))}>
-          {due}
-        </span>
-      ) : (
-        <span className="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-medium capitalize text-slate-500">
-          {statusLabel(item.status)}
-        </span>
-      )}
+      <span className="text-xs">
+        <DueCell item={item} />
+      </span>
     </Link>
   );
 }
 
-function EmptyState({ text }: { text: string }) {
-  return <p className="px-2 py-5 text-sm text-gray-400">{text}</p>;
-}
-
-function Panel({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
+function Metric({ label, value, note, alert }: { label: string; value: number; note: string; alert?: boolean }) {
   return (
-    <section className="rounded-xl border border-gray-200 bg-white p-4">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold text-gray-900">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
+    <div className="ui-metric">
+      <p className="ui-overline">{label}</p>
+      <p className="ui-metric-value mt-1.5" style={alert && value > 0 ? { color: "#b42318" } : undefined}>
+        {value}
+      </p>
+      <p className="mt-0.5 truncate text-xs text-gray-500">{note}</p>
+    </div>
   );
 }
 
-function SummaryCard({
-  title,
-  value,
-  icon,
-  iconClass,
-  index = 0,
-}: {
-  title: string;
-  value: number;
-  icon: ReactNode;
-  iconClass: string;
-  index?: number;
-}) {
-  return (
-    <motion.div initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * 0.04 }}>
-      <div className="rounded-xl border border-gray-200 bg-white px-4 py-3.5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-medium text-gray-500">{title}</p>
-            <p className="mt-0.5 text-2xl font-semibold tracking-tight text-gray-900">{value}</p>
-          </div>
-          <div className={cn("rounded-lg p-2", iconClass)}>{icon}</div>
-        </div>
-      </div>
-    </motion.div>
-  );
+function Rows({ empty, icon, text, children }: { empty: boolean; icon: string; text: string; children: ReactNode }) {
+  return empty ? <EmptyState icon={icon} text={text} /> : <div>{children}</div>;
 }
 
-function MoreLink({ to, hidden, label }: { to: string; hidden: boolean; label: string }) {
-  if (hidden) return null;
-  return (
-    <Link to={to} className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:text-primary-dark">
-      {label} <ArrowRight className="h-3 w-3" />
-    </Link>
-  );
+function monthKey(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth()}`;
 }
 
 export function DashboardPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const dashboard = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => api.get<DashboardPayload>("/dashboard"),
   });
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.get<Array<{ id: number; status: string }>>("/projects"),
+  });
+  const ticketsQuery = useQuery({
+    queryKey: ["tickets"],
+    queryFn: () => api.get<MaintenanceTicket[]>("/tickets"),
+  });
 
   const data = dashboard.data;
   const counts = data?.counts;
-  const name = firstName(data?.display_name || user?.name || "there");
-  const dueToday = counts?.due_today ?? 0;
+  const name = (data?.display_name || user?.name || "").trim().split(/\s+/)[0];
   const showLead = Boolean(data?.is_lead || data?.role === "admin");
   const showAdmin = data?.role === "admin";
 
   const myWork = (data?.my_work ?? []).slice(0, WORK_LIMIT);
-  const attention = (data?.due_soon ?? [])
-    .filter((item) => item.due_bucket === "overdue" || item.due_bucket === "today")
-    .slice(0, SIDE_LIMIT);
   const events = (data?.week_events ?? []).slice(0, SIDE_LIMIT);
-  const projects = (data?.my_projects ?? []).slice(0, PROJECT_LIMIT);
+  const projects = (data?.my_projects ?? []).slice(0, SIDE_LIMIT);
   const approvals = (data?.pending_approvals ?? []).slice(0, SIDE_LIMIT);
   const unassigned = (data?.unassigned ?? []).slice(0, SIDE_LIMIT);
   const reports = (data?.reports ?? []).slice(0, SIDE_LIMIT);
   const amcAlerts = (data?.amc_alerts ?? []).slice(0, SIDE_LIMIT);
+  const openWork = counts?.my_open_work ?? 0;
+
+  const priorities = useMemo<Slice[]>(() => {
+    const open = (ticketsQuery.data ?? []).filter((ticket) => ticket.status !== "resolved" && ticket.status !== "closed");
+    const tones: Array<[MaintenanceTicket["priority"], string]> = [
+      ["P1", CHART_COLORS.red],
+      ["P2", CHART_COLORS.amber],
+      ["P3", CHART_COLORS.sky],
+    ];
+    return tones.map(([priority, color]) => ({
+      label: priority,
+      color,
+      value: open.filter((ticket) => ticket.priority === priority).length,
+    }));
+  }, [ticketsQuery.data]);
+
+  const portfolio = useMemo<Slice[]>(() => {
+    const all = projectsQuery.data ?? data?.my_projects ?? [];
+    return (Object.keys(PROJECT_STATUS) as ProjectStatus[]).map((status) => ({
+      label: PROJECT_STATUS[status].label,
+      color: PROJECT_STATUS[status].color,
+      value: all.filter((project) => project.status === status).length,
+    }));
+  }, [projectsQuery.data, data]);
+
+  const ticketTrend = useMemo(() => {
+    const now = new Date();
+    const months = Array.from({ length: 6 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 5 + i, 1));
+    const index = new Map(months.map((m, i) => [monthKey(m), i]));
+    const raised = months.map(() => 0);
+    const resolved = months.map(() => 0);
+    const bump = (target: number[], value: string | null) => {
+      if (!value) return;
+      const i = index.get(monthKey(new Date(value)));
+      if (i !== undefined) target[i] += 1;
+    };
+    for (const ticket of ticketsQuery.data ?? []) {
+      bump(raised, ticket.reported_on ?? ticket.created_at);
+      bump(resolved, ticket.resolved_at ?? ticket.closed_at);
+    }
+    return {
+      labels: months.map((m) => m.toLocaleDateString("en-IN", { month: "short" })),
+      series: [
+        { label: "Raised", data: raised, color: CHART_COLORS.blue },
+        { label: "Resolved", data: resolved, color: CHART_COLORS.green },
+      ],
+    };
+  }, [ticketsQuery.data]);
+
+  const ticketStatus = useMemo<Slice[]>(() => {
+    const all = ticketsQuery.data ?? [];
+    const tones: Array<[MaintenanceTicket["status"], string]> = [
+      ["open", CHART_COLORS.red],
+      ["in_progress", CHART_COLORS.blue],
+      ["in_review", CHART_COLORS.amber],
+      ["resolved", CHART_COLORS.green],
+      ["closed", CHART_COLORS.slate],
+    ];
+    return tones.map(([status, color]) => ({
+      label: formatLabel(status),
+      color,
+      value: all.filter((ticket) => ticket.status === status).length,
+    }));
+  }, [ticketsQuery.data]);
+
+  const today = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
+
+  const reportsSection = (
+    <Section title={showLead ? "Reports awaiting action" : "Reports"} meta={counts?.reports_waiting ?? 0} flush action={<Link to="/reports" className="ui-link">View all</Link>}>
+      <Rows empty={!reports.length} icon="pi pi-file" text="No reports need attention.">
+        {reports.map((item) => (
+          <Link key={item.id} to={`/projects/${item.project_id}?tab=reports`} className="ui-row">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-gray-900">{item.project_name}</span>
+              <span className="block text-xs text-gray-500">{item.period}</span>
+            </span>
+            <Badge variant={reportTone(item.status)} format>{item.status}</Badge>
+          </Link>
+        ))}
+      </Rows>
+    </Section>
+  );
 
   return (
     <div>
-      <div className="mb-5 flex flex-col gap-3 border-b border-gray-200 pb-4 md:flex-row md:items-end md:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-gray-900">
-            {greeting()}, {name}
-          </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            {dashboard.isLoading
-              ? "Loading your workspace…"
-              : dueToday > 0
-                ? `${dueToday} due today — the rest can wait.`
-                : data
-                  ? roleCopy(data.role, data.is_lead)
-                  : "Your workspace."}
-          </p>
-        </div>
-        <Link
-          to="/projects"
-          className="inline-flex items-center gap-1.5 self-start rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 transition hover:border-primary/40 hover:text-primary"
-        >
-          <FolderKanban className="h-4 w-4" />
-          Projects
-        </Link>
-      </div>
+      <PageHeader
+        title={name ? `${greeting()}, ${name}` : "Dashboard"}
+        description={today}
+        actions={
+          <>
+            <Button variant="outline" icon="pi pi-refresh" loading={dashboard.isRefetching} onClick={() => {
+              void dashboard.refetch();
+              void projectsQuery.refetch();
+              void ticketsQuery.refetch();
+            }}>
+              Refresh
+            </Button>
+            <Button variant="outline" icon="pi pi-briefcase" onClick={() => navigate("/projects")}>
+              All projects
+            </Button>
+          </>
+        }
+      />
 
       {dashboard.isError ? (
-        <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          Unable to load your dashboard. Refresh and try again.
-        </p>
+        <div className="mb-4">
+          <Message severity="error" className="w-full" text="Unable to load your dashboard. Refresh and try again." />
+        </div>
       ) : null}
 
-      <div className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <SummaryCard
-            title="Due today"
-            value={counts?.due_today ?? 0}
-            icon={<CalendarClock className="h-4 w-4" />}
-            iconClass="bg-amber-50 text-amber-600"
-            index={1}
-          />
-          <SummaryCard
-            title="Overdue"
-            value={counts?.overdue ?? 0}
-            icon={<AlertTriangle className="h-4 w-4" />}
-            iconClass="bg-rose-50 text-rose-600"
-            index={2}
-          />
-          <SummaryCard
-            title="Open work"
-            value={counts?.my_open_work ?? 0}
-            icon={<Inbox className="h-4 w-4" />}
-            iconClass="bg-sky-50 text-sky-600"
-            index={3}
-          />
-          <SummaryCard
-            title={showLead ? "Approvals" : "This week"}
-            value={showLead ? (counts?.pending_approvals ?? 0) : (counts?.upcoming_events ?? 0)}
-            icon={showLead ? <ShieldCheck className="h-4 w-4" /> : <CalendarClock className="h-4 w-4" />}
-            iconClass={showLead ? "bg-violet-50 text-violet-600" : "bg-teal-50 text-teal-600"}
-            index={4}
-          />
-        </div>
-
-        <div className="grid gap-4 xl:grid-cols-[1.35fr_0.9fr]">
-          <Panel
-            title="My work"
-            action={<span className="text-[11px] text-gray-400">{counts?.my_open_work ?? 0} open</span>}
-          >
-            <div className="divide-y divide-gray-100">
-              {myWork.map((item) => (
-                <WorkRow key={`${item.kind}-${item.id}`} item={item} />
-              ))}
-            </div>
-            {!dashboard.isLoading && !myWork.length ? (
-              <EmptyState text="Nothing assigned to you right now." />
-            ) : null}
-            <MoreLink
-              to="/projects"
-              hidden={(counts?.my_open_work ?? 0) <= WORK_LIMIT}
-              label={`See all ${counts?.my_open_work ?? 0}`}
-            />
-          </Panel>
-
-          <div className="grid gap-4">
-            {attention.length > 0 ? (
-              <Panel title="Needs you">
-                <div className="divide-y divide-gray-100">
-                  {attention.map((item) => (
-                    <WorkRow key={`att-${item.kind}-${item.id}`} item={item} />
-                  ))}
-                </div>
-              </Panel>
-            ) : null}
-
-            <Panel
-              title="This week"
-              action={
-                <Link to="/calendar" className="text-[11px] font-medium text-primary hover:text-primary-dark">
-                  Calendar
-                </Link>
-              }
-            >
-                <div className="space-y-1">
-                  {events.map((event) => (
-                    <Link
-                      key={event.id}
-                      to={event.project_id ? `/projects/${event.project_id}?tab=calendar` : "/calendar"}
-                      className="flex items-start gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-                    >
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-teal-400" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-gray-800">{event.title}</span>
-                        <span className="block text-[11px] text-gray-400">
-                          {formatWhen(event.start_at)}
-                          {event.project_name ? ` · ${event.project_name}` : ""}
-                        </span>
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-                {!dashboard.isLoading && !events.length ? (
-                  <EmptyState text="No visits this week." />
-                ) : null}
-              </Panel>
-            </div>
+      {dashboard.isLoading ? (
+        <div className="space-y-4">
+          <Skeleton height="96px" />
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Skeleton height="280px" className="lg:col-span-2" />
+            <Skeleton height="280px" />
           </div>
-
-          <div className={cn("grid gap-4", showLead ? "xl:grid-cols-3" : "xl:grid-cols-2")}>
-            <Panel
-              title="Projects"
-              action={
-                <Link to="/projects" className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
-                  All <ArrowRight className="h-3 w-3" />
-                </Link>
-              }
-            >
-              <div className="space-y-1">
-                {projects.map((project) => (
-                  <Link
-                    key={project.id}
-                    to={`/projects/${project.id}`}
-                    className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium text-gray-800">{project.name}</span>
-                      <span className="block truncate text-[11px] text-gray-400">{project.client_name}</span>
-                    </span>
-                    <span
-                      className={cn(
-                        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize",
-                        project.status === "active" ? "bg-emerald-50 text-emerald-700" : "bg-white text-gray-500",
-                      )}
-                    >
-                      {project.status.replace(/_/g, " ")}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-              {!dashboard.isLoading && !projects.length ? (
-                <EmptyState text="You are not on any projects yet." />
-              ) : null}
-            </Panel>
-
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="ui-metrics">
+            <Metric label="Open work" value={openWork} note="Issues and tickets assigned to you" />
+            <Metric label="Overdue" value={counts?.overdue ?? 0} note="Past the due date" alert />
+            <Metric label="Due today" value={counts?.due_today ?? 0} note="Scheduled for completion today" />
             {showLead ? (
-              <Panel
-                title="Approvals"
-                action={
-                  <Link to="/approvals" className="text-[11px] font-medium text-primary hover:text-primary-dark">
-                    Queue
-                  </Link>
-                }
-              >
-                <div className="space-y-1">
-                  {approvals.map((item) => (
-                    <Link
-                      key={item.id}
-                      to="/approvals"
-                      className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-                    >
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium text-gray-800">Waiting on you</span>
-                        <span className="block font-mono text-[11px] text-gray-400">
-                          {formatLabel(item.entity_type)} #{item.entity_id}
-                        </span>
-                      </span>
-                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                        Pending
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-                {!dashboard.isLoading && !approvals.length ? (
-                  <EmptyState text="Nothing waiting on you." />
-                ) : null}
-              </Panel>
-            ) : null}
-
-            {showLead ? (
-              <Panel title="Unassigned">
-                <div className="divide-y divide-slate-100">
-                  {unassigned.map((item) => (
-                    <WorkRow key={`u-${item.kind}-${item.id}`} item={item} />
-                  ))}
-                </div>
-                {!dashboard.isLoading && !unassigned.length ? (
-                  <EmptyState text="Everything has an owner." />
-                ) : null}
-                <MoreLink
-                  to="/projects"
-                  hidden={(counts?.unassigned ?? 0) <= SIDE_LIMIT}
-                  label={`See all ${counts?.unassigned ?? 0}`}
-                />
-              </Panel>
+              <Metric label="Pending approvals" value={counts?.pending_approvals ?? 0} note={`${counts?.unassigned ?? 0} unassigned items in your projects`} />
             ) : (
-              <Panel
-                title="Reports"
-                action={
-                  <Link to="/reports" className="text-[11px] font-medium text-primary hover:text-primary-dark">
-                    All
-                  </Link>
-                }
-              >
-                <div className="space-y-1">
-                  {reports.map((item) => (
-                    <Link
-                      key={item.id}
-                      to={`/projects/${item.project_id}?tab=reports`}
-                      className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-gray-800">{item.project_name}</span>
-                        <span className="block text-[11px] text-gray-400">{item.period}</span>
-                      </span>
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-emerald-700">
-                        {statusLabel(item.status)}
-                      </span>
-                    </Link>
-                  ))}
-                </div>
-                {!dashboard.isLoading && !reports.length ? (
-                  <EmptyState text="No reports need you." />
-                ) : null}
-              </Panel>
+              <Metric label="Upcoming events" value={counts?.upcoming_events ?? 0} note="Scheduled over the next 7 days" />
             )}
           </div>
 
-          {showLead && (reports.length > 0 || showAdmin) ? (
-            <div className={cn("grid gap-4", showAdmin ? "xl:grid-cols-2" : "")}>
-              {reports.length > 0 ? (
-                <Panel
-                  title="Reports waiting"
-                  action={
-                    <Link to="/reports" className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
-                      <ClipboardList className="h-3.5 w-3.5" />
-                      All
-                    </Link>
-                  }
-                >
-                  <div className="space-y-1">
-                    {reports.map((item) => (
-                      <Link
-                        key={item.id}
-                        to={`/projects/${item.project_id}?tab=reports`}
-                        className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-                      >
+          <div className="grid gap-4 xl:grid-cols-3">
+            <Section
+              className="xl:col-span-2"
+              title="My work"
+              meta={openWork}
+              flush
+              action={openWork > WORK_LIMIT ? <Link to="/projects" className="ui-link">View all {openWork}</Link> : null}
+            >
+              <DataTable
+                value={myWork}
+                
+                rowHover
+                className="ui-table-clickable"
+                onRowClick={(event) => navigate(workHref(event.data as DashboardWorkItem))}
+                emptyMessage={<EmptyState icon="pi pi-check-circle" text="Nothing is assigned to you right now." />}
+                tableStyle={{ minWidth: 620 }}
+              >
+                <Column
+                  header="Item"
+                  body={(item: DashboardWorkItem) => {
+                    const meta = workIcon(item);
+                    return (
+                      <Link to={workHref(item)} className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
+                        <i className={cn(meta.icon, meta.color, "text-[13px]")} title={meta.label} />
                         <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium text-gray-800">{item.project_name}</span>
-                          <span className="block text-[11px] text-gray-400">{item.period}</span>
-                        </span>
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold capitalize text-emerald-700">
-                          {statusLabel(item.status)}
+                          <span className="block max-w-[360px] truncate font-medium text-gray-900">{item.title}</span>
+                          <span className="block font-mono text-[11px] text-gray-500">{item.key}</span>
                         </span>
                       </Link>
-                    ))}
-                  </div>
-                </Panel>
-              ) : null}
+                    );
+                  }}
+                />
+                <Column header="Project" body={(item: DashboardWorkItem) => <span className="block max-w-[180px] truncate text-gray-600">{item.project_name}</span>} />
+                <Column header="Status" body={(item: DashboardWorkItem) => <span className="whitespace-nowrap text-gray-600">{formatLabel(item.status)}</span>} />
+                <Column header="Priority" body={(item: DashboardWorkItem) => (item.priority ? <Badge variant={priorityTone(item.priority)}>{item.priority}</Badge> : "—")} />
+                <Column header="Due" body={(item: DashboardWorkItem) => <DueCell item={item} />} />
+              </DataTable>
+            </Section>
 
-              {showAdmin ? (
-                <Panel
-                  title="Portfolio"
-                  action={
-                    <Link to="/admin/projects" className="text-[11px] font-medium text-primary hover:text-primary-dark">
-                      Admin
-                    </Link>
-                  }
-                >
-                  <div className="mb-3 grid grid-cols-3 gap-2">
-                    <div className="rounded-lg bg-gray-50 px-3 py-2">
-                      <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">Active</p>
-                      <p className="mt-0.5 text-lg font-semibold text-gray-900">{counts?.active_projects ?? 0}</p>
-                    </div>
-                    <div className="rounded-lg bg-gray-50 px-3 py-2">
-                      <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">Done</p>
-                      <p className="mt-0.5 text-lg font-semibold text-gray-900">{counts?.completed_projects ?? 0}</p>
-                    </div>
-                    <div className="rounded-lg bg-gray-50 px-3 py-2">
-                      <p className="text-[10px] font-medium uppercase tracking-wide text-gray-400">AMC</p>
-                      <p className="mt-0.5 text-lg font-semibold text-gray-900">{counts?.amcs_missing_terms ?? 0}</p>
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    {amcAlerts.map((project) => (
-                      <Link
-                        key={project.id}
-                        to={`/projects/${project.id}`}
-                        className="flex items-center justify-between gap-3 rounded-lg px-2 py-2 transition hover:bg-gray-50"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium text-gray-800">{project.name}</span>
-                          <span className="block text-[11px] text-gray-400">Missing AMC terms</span>
+            <Section title="Upcoming events" meta={counts?.upcoming_events ?? 0} flush action={<Link to="/calendar" className="ui-link">Calendar</Link>}>
+              <Rows empty={!events.length} icon="pi pi-calendar" text="No events scheduled this week.">
+                {events.map((event) => {
+                  const start = new Date(event.start_at);
+                  return (
+                    <Link key={event.id} to={event.project_id ? `/projects/${event.project_id}?tab=calendar` : "/calendar"} className="ui-row">
+                      <span className="flex w-10 shrink-0 flex-col items-center rounded border border-gray-200 py-0.5 leading-tight">
+                        <span className="text-[10px] font-semibold uppercase text-gray-500">{start.toLocaleDateString("en-IN", { month: "short" })}</span>
+                        <span className="text-sm font-semibold text-gray-900">{start.getDate()}</span>
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-gray-900">{event.title}</span>
+                        <span className="block truncate text-xs text-gray-500">
+                          {start.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}
+                          {event.project_name ? ` · ${event.project_name}` : ""}
                         </span>
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                      </span>
+                      {event.status === "overdue" ? <Badge variant="danger">Overdue</Badge> : null}
+                    </Link>
+                  );
+                })}
+              </Rows>
+            </Section>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Section title="Ticket activity" action={<span className="text-gray-500">Last 6 months</span>}>
+              <TrendChart labels={ticketTrend.labels} series={ticketTrend.series} />
+            </Section>
+            <Section title="Tickets by status" action={<Link to="/tickets" className="ui-link">View all</Link>}>
+              <BarChart slices={ticketStatus} horizontal height={220} />
+            </Section>
+            <Section title="Open tickets by priority">
+              <BarChart slices={priorities} horizontal height={160} />
+            </Section>
+            <Section title="Project portfolio" action={showAdmin ? <Link to="/admin/projects" className="ui-link">Manage</Link> : null}>
+              <div className="flex h-full items-center">
+                <DoughnutChart slices={portfolio} caption="projects" />
+              </div>
+            </Section>
+          </div>
+
+          <div className={cn("grid gap-4 lg:grid-cols-2", showLead && "xl:grid-cols-3")}>
+            <Section title="Projects" meta={counts?.my_projects ?? 0} flush action={<Link to="/projects" className="ui-link">View all</Link>}>
+              <Rows empty={!projects.length} icon="pi pi-briefcase" text="You are not assigned to any projects.">
+                {projects.map((project) => {
+                  const status = projectStatus(project.status);
+                  return (
+                    <Link key={project.id} to={`/projects/${project.id}`} className="ui-row">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-gray-900">{project.name}</span>
+                        <span className="block truncate text-xs text-gray-500">
+                          <span className="font-mono text-[11px]">{project.project_no}</span> · {project.client_name}
+                        </span>
+                      </span>
+                      <Badge variant={status.tone}>{status.label}</Badge>
+                    </Link>
+                  );
+                })}
+              </Rows>
+            </Section>
+
+            {showLead ? (
+              <>
+                <Section title="Pending approvals" meta={counts?.pending_approvals ?? 0} flush action={<Link to="/approvals" className="ui-link">Open queue</Link>}>
+                  <Rows empty={!approvals.length} icon="pi pi-verified" text="No approvals are waiting on you.">
+                    {approvals.map((item) => (
+                      <Link key={item.id} to="/approvals" className="ui-row">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-medium text-gray-900">
+                            {formatLabel(item.entity_type)} <span className="font-mono text-xs text-gray-500">#{item.entity_id}</span>
+                          </span>
+                          <span className="block text-xs text-gray-500">Requested {formatDue(item.created_at)}</span>
+                        </span>
+                        <Badge variant="warning">Pending</Badge>
                       </Link>
                     ))}
-                  </div>
-                  {!dashboard.isLoading && !amcAlerts.length ? (
-                    <EmptyState text="AMC terms are on file." />
-                  ) : null}
-                </Panel>
-              ) : null}
-            </div>
-          ) : null}
+                  </Rows>
+                </Section>
+                <Section
+                  title="Unassigned work"
+                  meta={counts?.unassigned ?? 0}
+                  flush
+                  action={(counts?.unassigned ?? 0) > SIDE_LIMIT ? <Link to="/projects" className="ui-link">View all</Link> : null}
+                >
+                  <Rows empty={!unassigned.length} icon="pi pi-user" text="All open work has an owner.">
+                    {unassigned.map((item) => <WorkRow key={`${item.kind}-${item.id}`} item={item} />)}
+                  </Rows>
+                </Section>
+                {reports.length > 0 ? reportsSection : null}
+                {showAdmin ? (
+                  <Section title="Missing AMC terms" meta={counts?.amcs_missing_terms ?? 0} flush action={<Link to="/admin/projects" className="ui-link">Manage</Link>}>
+                    <Rows empty={!amcAlerts.length} icon="pi pi-shield" text="All active projects have AMC terms on file.">
+                      {amcAlerts.map((project) => (
+                        <Link key={project.id} to={`/projects/${project.id}`} className="ui-row">
+                          <i className="pi pi-exclamation-triangle text-[13px] text-[#b7791f]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[13px] font-medium text-gray-900">{project.name}</span>
+                            <span className="block truncate text-xs text-gray-500">{project.client_name}</span>
+                          </span>
+                          <i className="pi pi-angle-right text-gray-400" />
+                        </Link>
+                      ))}
+                    </Rows>
+                  </Section>
+                ) : null}
+              </>
+            ) : (
+              reportsSection
+            )}
+          </div>
         </div>
+      )}
     </div>
   );
 }

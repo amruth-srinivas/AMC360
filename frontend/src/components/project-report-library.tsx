@@ -1,3 +1,4 @@
+import { NativeInput, NativeSelect } from "./ui/controls";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
@@ -28,14 +29,14 @@ import {
   type MouseEvent as ReactMouseEvent,
   type TouchEvent as ReactTouchEvent,
 } from "react";
-import { Modal } from "react-aria-components";
-import { toast } from "sonner";
+import { Modal } from "./ui/dialog";
+import { toast } from "./ui/toast";
 
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { FormField, IconInput } from "./ui/form-field";
 import { Textarea } from "./ui/input";
-import { Backdrop } from "./tailgrids/core/overlay";
+import { Backdrop } from "./ui/dialog";
 import {
   DocumentInlinePreview,
   DocxPreviewPane,
@@ -1301,7 +1302,7 @@ export function ProjectReportLibrary({
                   <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2">
                     <PetiteIcon tone="slate" icon={Search} />
                   </span>
-                  <input
+                  <NativeInput
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Search documents (min. 2 characters)..."
@@ -1722,7 +1723,7 @@ export function ProjectReportLibrary({
               </FormField>
               <div className="space-y-2 rounded-lg border border-gray-100 bg-gray-50/70 p-3">
                 <label className="flex items-center gap-2 text-sm text-gray-700">
-                  <input
+                  <NativeInput
                     type="checkbox"
                     className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
                     checked={typeForm.frequencyEnabled}
@@ -1738,7 +1739,7 @@ export function ProjectReportLibrary({
                 {typeForm.frequencyEnabled ? (
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span className="text-xs text-gray-500">Once every</span>
-                    <input
+                    <NativeInput
                       type="number"
                       min={1}
                       value={typeForm.frequency_interval}
@@ -1750,7 +1751,7 @@ export function ProjectReportLibrary({
                       }
                       className="h-8 w-[4.25rem] rounded-md border border-gray-200 px-2.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                     />
-                    <select
+                    <NativeSelect
                       value={typeForm.frequency_unit}
                       onChange={(event) =>
                         setTypeForm((current) => ({
@@ -1769,7 +1770,7 @@ export function ProjectReportLibrary({
                           {unit.label}
                         </option>
                       ))}
-                    </select>
+                    </NativeSelect>
                   </div>
                 ) : (
                   <p className="text-[11px] text-gray-400">As needed — no fixed cadence</p>
@@ -1824,7 +1825,7 @@ export function ProjectReportLibrary({
             </div>
             <div className="space-y-4 overflow-y-auto px-5 py-4">
               <FormField label="Report type folder">
-                <select
+                <NativeSelect
                   value={uploadTypeId ?? ""}
                   onChange={(event) => {
                     const nextId = Number(event.target.value);
@@ -1842,7 +1843,7 @@ export function ProjectReportLibrary({
                       {isRecurringType(item) ? " (recurring)" : " (as needed)"}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </FormField>
               {uploadIsRecurring ? (
                 <FormField label="Period folder">
@@ -1888,7 +1889,7 @@ export function ProjectReportLibrary({
                 <p className="mb-1.5 text-xs font-medium text-gray-700">
                   {uploadIsRecurring ? "File" : "File(s)"}
                 </p>
-                <input
+                <NativeInput
                   type="file"
                   multiple={!uploadIsRecurring}
                   onChange={(event) => {

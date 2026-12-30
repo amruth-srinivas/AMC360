@@ -1,43 +1,22 @@
+import { Dropdown } from "primereact/dropdown";
 import { useEffect, useRef, useState } from "react";
-import { Modal } from "react-aria-components";
-import { motion } from "framer-motion";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { toast } from "sonner";
-import {
-  Camera,
-  Github,
-  Globe,
-  IdCard,
-  Linkedin,
-  Lock,
-  Mail,
-  MessageSquare,
-  Pencil,
-  Phone,
-  Trash2,
-  User,
-  X,
-} from "lucide-react";
 
 import { api } from "../lib/api";
+import { cn } from "../lib/utils";
 import type { CurrentUser, PresenceStatus } from "../store/auth-types";
 import { useAuth } from "../store/use-auth";
-import { Button } from "./ui/button";
-import { FormField, IconInput } from "./ui/form-field";
-import { Backdrop } from "./tailgrids/core/overlay";
-import {
-  DialogBody,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "./tailgrids/core/dialog";
 import { UserAvatar } from "./ui/avatar";
+import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
+import { Drawer } from "./ui/dialog";
+import { useField } from "./ui/field-context";
+import { FormField, FormSection } from "./ui/form-field";
+import { Input, PasswordInput, Textarea } from "./ui/input";
 import { PRESENCE_OPTIONS } from "./ui/presence";
-import { Textarea } from "./ui/input";
-import { cn } from "../lib/utils";
+import { toast } from "./ui/toast";
 
 const optionalUrl = z
   .string()
@@ -249,334 +228,147 @@ export function EditProfileDialog({
     });
   }
 
+
+  const busy = saving || uploadingAvatar;
+
+  function textField(
+    name: Exclude<keyof ProfileForm, "status_presence">,
+    label: string,
+    placeholder: string,
+    extra: { required?: boolean; type?: string; maxLength?: number; wide?: boolean } = {},
+  ) {
+    const { required, wide, ...rest } = extra;
+    return (
+      <FormField label={label} required={required} error={form.formState.errors[name]?.message} className={wide ? "sm:col-span-2" : undefined}>
+        <Controller control={form.control} name={name} render={({ field }) => <Input placeholder={placeholder} {...rest} {...field} />} />
+      </FormField>
+    );
+  }
+
   return (
-    <Backdrop
-      isOpen={open}
-      isDismissable={!saving && !uploadingAvatar}
-      onOpenChange={(next) => (!next ? close() : onOpenChange(true))}
+    <Drawer
+      open={open}
+      title="Edit profile"
+      description="Photo, availability and account details."
+      onHide={close}
+      onSubmit={form.handleSubmit(onSubmit)}
+      footer={
+        <>
+          <Button variant="outline" onClick={close} disabled={busy}>Cancel</Button>
+          <Button type="submit" loading={saving} disabled={loading || uploadingAvatar}>Save changes</Button>
+        </>
+      }
     >
-      <Modal className="outline-none">
-        <motion.div
-          initial={{ x: "100%" }}
-          animate={{ x: 0 }}
-          transition={{ type: "spring", stiffness: 380, damping: 36 }}
-          className="fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-none flex-col overflow-hidden border-l border-gray-200 bg-white shadow-2xl outline-none sm:w-1/2"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-profile-title"
-        >
-          <div className="shrink-0 border-b border-primary/10 bg-primary-light px-6 py-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary shadow-sm">
-                  <Pencil className="h-5 w-5 text-white" />
-                </div>
-                <DialogHeader className="gap-0.5">
-                  <DialogTitle id="edit-profile-title" className="text-lg font-semibold text-gray-900">
-                    Edit profile
-                  </DialogTitle>
-                  <DialogDescription className="text-sm text-gray-600">
-                    Photo, status, links, and account details.
-                  </DialogDescription>
-                </DialogHeader>
+      {loading ? (
+        <p className="flex items-center justify-center gap-2 py-12 text-[13px] text-gray-500">
+          <i className="pi pi-spin pi-spinner" aria-hidden /> Loading profile
+        </p>
+      ) : (
+        <>
+          <div className="flex items-center gap-4 px-5 py-5">
+            <UserAvatar
+              name={form.watch("name") || user?.name || "User"}
+              userId={user?.id}
+              hasAvatar={hasAvatar}
+              size="lg"
+              src={displayAvatar}
+              presence={form.watch("status_presence")}
+              showPresence
+              enlargeable
+            />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0] ?? null;
+                event.target.value = "";
+                void handleAvatarPick(file);
+              }}
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" icon="pi pi-upload" loading={uploadingAvatar} onClick={() => fileInputRef.current?.click()}>
+                  {hasAvatar ? "Change photo" : "Upload photo"}
+                </Button>
+                {hasAvatar ? (
+                  <Button variant="ghost" size="sm" icon="pi pi-trash" className="text-rose-600" disabled={uploadingAvatar} onClick={() => void handleRemoveAvatar()}>
+                    Remove
+                  </Button>
+                ) : null}
               </div>
-              <button
-                type="button"
-                onClick={close}
-                disabled={saving || uploadingAvatar}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-gray-500 transition hover:bg-white/70 hover:text-gray-800 disabled:opacity-50"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <p className="mt-1.5 text-xs text-gray-500">JPEG, PNG, WebP or GIF, up to 5 MB.</p>
             </div>
           </div>
 
-          <form
-            onSubmit={form.handleSubmit(onSubmit)}
-            className="flex min-h-0 flex-1 flex-col"
-          >
-            <DialogBody className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-              {loading ? (
-                <p className="py-8 text-center text-sm text-gray-500">Loading profile…</p>
-              ) : (
-                <div className="flex flex-col gap-6">
-                  <section className="flex flex-col items-center gap-3 rounded-xl border border-gray-100 bg-gray-50/80 px-5 py-5">
-                    <div className="relative">
-                      <UserAvatar
-                        name={form.watch("name") || user?.name || "User"}
-                        userId={user?.id}
-                        hasAvatar={hasAvatar}
-                        size="lg"
-                        src={displayAvatar}
-                        presence={form.watch("status_presence")}
-                        showPresence
-                      />
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        disabled={uploadingAvatar}
-                        className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm hover:bg-gray-50"
-                        aria-label="Change photo"
-                      >
-                        <Camera className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0] ?? null;
-                        event.target.value = "";
-                        void handleAvatarPick(file);
-                      }}
-                    />
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploadingAvatar}
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        {uploadingAvatar ? "Uploading…" : "Upload photo"}
-                      </Button>
-                      {hasAvatar ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={uploadingAvatar}
-                          onClick={() => void handleRemoveAvatar()}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Remove
-                        </Button>
-                      ) : null}
-                    </div>
-                    <p className="text-center text-[11px] text-gray-500">JPEG, PNG, WebP or GIF · max 5MB</p>
-                  </section>
+          <FormSection title="Availability">
+            <FormField label="Status">
+              <Controller
+                control={form.control}
+                name="status_presence"
+                render={({ field }) => <PresenceSelect value={field.value} onChange={field.onChange} />}
+              />
+            </FormField>
+            {textField("status_message", "Status message", "e.g. In a meeting until 3pm", { maxLength: 280 })}
+          </FormSection>
 
-                  <section className="space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                      Status
-                    </p>
-                    <Controller
-                      control={form.control}
-                      name="status_presence"
-                      render={({ field }) => (
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                          {PRESENCE_OPTIONS.map((option) => {
-                            const selected = field.value === option.value;
-                            return (
-                              <button
-                                key={option.value}
-                                type="button"
-                                onClick={() => field.onChange(option.value)}
-                                className={cn(
-                                  "flex items-center gap-2 rounded-lg border px-3 py-2.5 text-left text-sm transition",
-                                  selected
-                                    ? "border-primary bg-primary-light text-primary"
-                                    : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50",
-                                )}
-                              >
-                                <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", option.dotClass)} />
-                                <span className="font-medium leading-tight">{option.label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    />
-                    <FormField
-                      label="Status message"
-                      error={form.formState.errors.status_message?.message}
-                      icon={MessageSquare}
-                    >
-                      <Controller
-                        control={form.control}
-                        name="status_message"
-                        render={({ field }) => (
-                          <IconInput
-                            placeholder="e.g. In a meeting until 3pm"
-                            maxLength={280}
-                            {...field}
-                          />
-                        )}
-                      />
-                    </FormField>
-                  </section>
+          <FormSection title="Account details" action={user?.role ? <Badge variant="neutral" format>{user.role}</Badge> : null}>
+            {textField("name", "Name", "Full name", { required: true })}
+            {textField("employee_id", "Employee ID", "Employee ID")}
+            {textField("email", "Email", "name@company.com", { required: true, type: "email" })}
+            {textField("phone", "Phone", "Phone number")}
+            {textField("designation", "Designation", "Designation", { wide: true })}
+            <FormField label="Bio" error={form.formState.errors.bio?.message} className="sm:col-span-2">
+              <Controller
+                control={form.control}
+                name="bio"
+                render={({ field }) => <Textarea rows={3} maxLength={500} placeholder="A short intro about your role and focus areas" {...field} />}
+              />
+            </FormField>
+          </FormSection>
 
-                  <section className="space-y-3.5">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                      About you
-                    </p>
-                    <div className="grid gap-3.5 sm:grid-cols-2">
-                      <FormField label="Name" error={form.formState.errors.name?.message} icon={User}>
-                        <Controller
-                          control={form.control}
-                          name="name"
-                          render={({ field }) => <IconInput placeholder="Full name" {...field} />}
-                        />
-                      </FormField>
-                      <FormField
-                        label="Employee ID"
-                        error={form.formState.errors.employee_id?.message}
-                        icon={IdCard}
-                      >
-                        <Controller
-                          control={form.control}
-                          name="employee_id"
-                          render={({ field }) => <IconInput placeholder="Employee ID" {...field} />}
-                        />
-                      </FormField>
-                      <FormField label="Email" error={form.formState.errors.email?.message} icon={Mail}>
-                        <Controller
-                          control={form.control}
-                          name="email"
-                          render={({ field }) => (
-                            <IconInput type="email" placeholder="name@company.com" {...field} />
-                          )}
-                        />
-                      </FormField>
-                      <FormField label="Phone" error={form.formState.errors.phone?.message} icon={Phone}>
-                        <Controller
-                          control={form.control}
-                          name="phone"
-                          render={({ field }) => <IconInput placeholder="Phone number" {...field} />}
-                        />
-                      </FormField>
-                      <FormField
-                        label="Designation"
-                        error={form.formState.errors.designation?.message}
-                        icon={User}
-                        className="sm:col-span-2"
-                      >
-                        <Controller
-                          control={form.control}
-                          name="designation"
-                          render={({ field }) => <IconInput placeholder="Designation" {...field} />}
-                        />
-                      </FormField>
-                      <FormField label="Bio" error={form.formState.errors.bio?.message} className="sm:col-span-2">
-                        <Controller
-                          control={form.control}
-                          name="bio"
-                          render={({ field }) => (
-                            <Textarea
-                              rows={3}
-                              placeholder="A short intro about your role and focus areas"
-                              maxLength={500}
-                              className="w-full resize-none"
-                              {...field}
-                            />
-                          )}
-                        />
-                      </FormField>
-                    </div>
-                  </section>
+          <FormSection title="Links">
+            {textField("linkedin_url", "LinkedIn", "https://linkedin.com/in/…")}
+            {textField("github_url", "GitHub", "https://github.com/…")}
+            {textField("website_url", "Website", "https://…", { wide: true })}
+          </FormSection>
 
-                  <section className="space-y-3.5">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                      Links
-                    </p>
-                    <div className="grid gap-3.5">
-                      <FormField
-                        label="LinkedIn"
-                        error={form.formState.errors.linkedin_url?.message}
-                        icon={Linkedin}
-                      >
-                        <Controller
-                          control={form.control}
-                          name="linkedin_url"
-                          render={({ field }) => (
-                            <IconInput placeholder="https://linkedin.com/in/…" {...field} />
-                          )}
-                        />
-                      </FormField>
-                      <FormField
-                        label="GitHub"
-                        error={form.formState.errors.github_url?.message}
-                        icon={Github}
-                      >
-                        <Controller
-                          control={form.control}
-                          name="github_url"
-                          render={({ field }) => (
-                            <IconInput placeholder="https://github.com/…" {...field} />
-                          )}
-                        />
-                      </FormField>
-                      <FormField
-                        label="Website"
-                        error={form.formState.errors.website_url?.message}
-                        icon={Globe}
-                      >
-                        <Controller
-                          control={form.control}
-                          name="website_url"
-                          render={({ field }) => (
-                            <IconInput placeholder="https://…" {...field} />
-                          )}
-                        />
-                      </FormField>
-                    </div>
-                  </section>
+          <FormSection title="Security">
+            <FormField label="New password" hint="Leave blank to keep your current password." error={form.formState.errors.password?.message}>
+              <Controller
+                control={form.control}
+                name="password"
+                render={({ field }) => <PasswordInput autoComplete="new-password" placeholder="At least 8 characters" {...field} />}
+              />
+            </FormField>
+          </FormSection>
+        </>
+      )}
+    </Drawer>
+  );
+}
 
-                  <section className="space-y-3.5">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                      Security
-                    </p>
-                    <FormField
-                      label="New password"
-                      error={form.formState.errors.password?.message}
-                      icon={Lock}
-                    >
-                      <Controller
-                        control={form.control}
-                        name="password"
-                        render={({ field }) => (
-                          <IconInput
-                            type="password"
-                            autoComplete="new-password"
-                            placeholder="Leave blank to keep"
-                            {...field}
-                          />
-                        )}
-                      />
-                    </FormField>
-                    {user?.role ? (
-                      <p className="text-xs text-gray-500">
-                        Role:{" "}
-                        <span className="font-medium text-gray-700">
-                          {user.role.replace(/_/g, " ")}
-                        </span>
-                        {" · "}managed by admin
-                      </p>
-                    ) : null}
-                  </section>
-                </div>
-              )}
-            </DialogBody>
-            <DialogFooter className="shrink-0 border-t border-gray-100 px-6 py-4 sm:justify-end">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={close}
-                disabled={saving || uploadingAvatar}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" disabled={saving || loading || uploadingAvatar}>
-                {saving ? "Saving…" : "Save changes"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </motion.div>
-      </Modal>
-    </Backdrop>
+function PresenceSelect({ value, onChange }: { value: PresenceStatus; onChange: (value: PresenceStatus) => void }) {
+  const field = useField();
+  const render = (option: (typeof PRESENCE_OPTIONS)[number] | undefined) =>
+    option ? (
+      <span className="flex items-center gap-2">
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", option.dotClass)} />
+        {option.label}
+      </span>
+    ) : null;
+  return (
+    <Dropdown
+      inputId={field.id}
+      className="w-full"
+      value={value}
+      options={PRESENCE_OPTIONS}
+      optionLabel="label"
+      optionValue="value"
+      itemTemplate={render}
+      valueTemplate={render}
+      onChange={(event) => onChange(event.value)}
+    />
   );
 }

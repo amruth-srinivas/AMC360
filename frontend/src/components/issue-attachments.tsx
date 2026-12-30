@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Paperclip, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 
 import { api } from "../lib/api";
 import { ChatAttachmentPreview } from "./chat-attachment-preview";

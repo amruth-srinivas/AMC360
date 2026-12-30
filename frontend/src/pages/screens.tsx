@@ -1,3 +1,21 @@
+import { NativeInput } from "../components/ui/controls";
+import { Column } from "primereact/column";
+import { ProjectFormFields, reportInvalid } from "../components/project-form";
+import { Drawer } from "../components/ui/dialog";
+import { FormSection } from "../components/ui/form-field";
+import { SelectButton } from "primereact/selectbutton";
+import { SearchInput } from "../components/ui/input";
+import { DataTable } from "primereact/datatable";
+import { Message } from "primereact/message";
+import { Skeleton } from "primereact/skeleton";
+import { TabMenu } from "primereact/tabmenu";
+import { FormatChatMessage } from "../components/format-chat-message";
+import { FormattedTextarea } from "../components/formatted-textarea";
+import { ConfirmDialog, FormDialog } from "../components/ui/dialog";
+import { EmptyState, PageHeader as BasePageHeader, Section } from "../components/ui/card";
+import { BarChart, CHART_COLORS, type Slice } from "../components/ui/charts";
+import { projectStatus } from "../lib/project-status";
+import { stripFormatting } from "../lib/rich-text";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin from "@fullcalendar/interaction";
@@ -37,15 +55,14 @@ import {
   Users,
 } from "lucide-react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "../components/ui/toast";
 import type React from "react";
-import { lazy, Suspense, useEffect, useState } from "react";
-import { Modal } from "react-aria-components";
+import { useEffect, useMemo, useState } from "react";
+import { Modal } from "../components/ui/dialog";
 
 import { Badge } from "../components/ui/badge";
-import { BrandMark } from "../components/brand-mark";
 import { UserAvatar } from "../components/ui/avatar";
-import { Button } from "../components/ui/button";
+import { Button, IconButton } from "../components/ui/button";
 import {
   Card,
   CardAction,
@@ -57,14 +74,16 @@ import {
 } from "../components/ui/card";
 import { FormField, IconInput } from "../components/ui/form-field";
 import { Input, PasswordInput, Select, Textarea } from "../components/ui/input";
-import { Backdrop } from "../components/tailgrids/core/overlay";
+import { Backdrop } from "../components/ui/dialog";
+import { BrandCrest, BrandWordmark } from "../components/brand-mark";
+import PixelBlast from "../components/PixelBlast";
 import {
   DialogBody,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "../components/tailgrids/core/dialog";
+} from "../components/ui/dialog";
 import {
   Table,
   TableActions,
@@ -99,11 +118,6 @@ import { ProjectTicketsPanel } from "../components/project-tickets-panel";
 import { ProjectIssuesPanel } from "../components/project-issues-panel";
 import { ProjectReleasesPanel } from "../components/project-releases-panel";
 
-const LoginDitherBackground = lazy(() =>
-  import("../components/login-dither-background").then((m) => ({
-    default: m.LoginDitherBackground,
-  })),
-);
 import { ProjectEditDrawer } from "../components/project-edit-drawer";
 import {
   githubDisplayLabel,
@@ -236,7 +250,7 @@ type EventRow = {
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or Employee ID is required"),
-  password: z.string().min(6),
+  password: z.string().min(6, "Password must be at least 6 characters"),
 });
 
 const userSchema = z.object({
@@ -336,6 +350,11 @@ const calendarSchema = z.object({
   is_milestone: z.boolean().optional(),
 });
 
+/** Adapts react-hook-form `register` output for the shared inputs, which forward native events when uncontrolled. */
+function bind<T extends { onChange: unknown }>(field: T) {
+  return field as unknown as Omit<T, "onChange"> & { onChange: (value: string) => void };
+}
+
 function Field({
   label,
   error,
@@ -346,11 +365,9 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className="grid gap-1.5">
-      <span className="text-xs font-medium text-on-surface-variant">{label}</span>
+    <FormField label={label} error={error}>
       {children}
-      {error ? <span className="text-xs text-red-600 dark:text-red-400">{error}</span> : null}
-    </label>
+    </FormField>
   );
 }
 
@@ -358,35 +375,17 @@ function PageHeader({
   title,
   description,
   action,
-  index = 0,
 }: {
   title: string;
   description: string;
   action?: React.ReactNode;
   index?: number;
 }) {
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.04 }}
-      className="mb-5 flex flex-col gap-3 border-b border-gray-200 pb-4 md:flex-row md:items-end md:justify-between"
-    >
-      <div>
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-surface-bright">{title}</h1>
-        <p className="mt-1 text-sm text-on-surface-variant">{description}</p>
-      </div>
-      {action}
-    </motion.div>
-  );
+  return <BasePageHeader title={title} description={description} actions={action} />;
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
-  return (
-    <h2 className="mb-3 font-display text-sm font-semibold text-surface-bright">
-      {children}
-    </h2>
-  );
+  return <h2 className="ui-card-title mb-3">{children}</h2>;
 }
 
 function FormPanel({
@@ -424,16 +423,14 @@ function DataPanel({
     <Card className="overflow-hidden p-0">
       <CardHeader className="flex flex-row items-center justify-between gap-4">
         <div>
-          <CardTitle>{title}</CardTitle>
+          <div className="flex items-center gap-2">
+            <CardTitle>{title}</CardTitle>
+            {count !== undefined ? <span className="ui-count">{count}</span> : null}
+          </div>
           {description ? <CardDescription>{description}</CardDescription> : null}
         </div>
-        {count !== undefined ? (
-          <span className="rounded-sm bg-surface-container-low px-2 py-0.5 text-xs font-medium text-on-surface-variant">
-            {count} total
-          </span>
-        ) : null}
       </CardHeader>
-      <div className="border-t border-outline-variant/20">{children}</div>
+      <div>{children}</div>
     </Card>
   );
 }
@@ -446,7 +443,7 @@ function formatLabel(value: string) {
 
 function ListItem({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`rounded-sm border border-outline-variant/30 bg-surface-container-low/50 px-4 py-3 ${className ?? ""}`}>
+    <div className={`rounded border border-gray-200 bg-[var(--ui-subtle)] px-4 py-3 ${className ?? ""}`}>
       {children}
     </div>
   );
@@ -466,10 +463,61 @@ function priorityVariant(priority: TicketRow["priority"]): "danger" | "warning" 
   return "neutral";
 }
 
-function approvalVariant(status: string): "warning" | "success" | "neutral" {
+function approvalVariant(status: string): "warning" | "success" | "neutral" | "danger" {
   if (status === "pending") return "warning";
   if (status === "approved") return "success";
+  if (status === "rejected") return "danger";
   return "neutral";
+}
+
+function ApprovalsTable({
+  rows,
+  pending,
+  loading,
+  allowRevise,
+  empty,
+  onDecide,
+}: {
+  rows: ApprovalRow[];
+  pending: boolean;
+  loading?: boolean;
+  allowRevise?: boolean;
+  empty: string;
+  onDecide: (decision: { id: number; approved: boolean }) => void;
+}) {
+  return (
+    <DataTable
+      value={rows}
+      dataKey="id"
+      rowHover
+      loading={loading}
+      paginator={rows.length > 20}
+      rows={20}
+      emptyMessage={loading ? " " : <EmptyState icon="pi pi-verified" text={empty} />}
+    >
+      <Column field="entity_type" header="Request" sortable body={(item: ApprovalRow) => <span className="font-medium text-gray-900">{formatLabel(item.entity_type)}</span>} />
+      <Column field="entity_id" header="Reference" sortable body={(item: ApprovalRow) => <span className="font-mono text-xs text-gray-600">#{item.entity_id}</span>} />
+      <Column field="status" header="Status" sortable body={(item: ApprovalRow) => <Badge variant={approvalVariant(item.status)} format>{item.status}</Badge>} />
+      <Column
+        header="Decision"
+        align="right"
+        body={(item: ApprovalRow) =>
+          item.status === "pending" || allowRevise ? (
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => onDecide({ id: item.id, approved: false })}>
+                Reject
+              </Button>
+              <Button size="sm" icon="pi pi-check" disabled={pending} onClick={() => onDecide({ id: item.id, approved: true })}>
+                Approve
+              </Button>
+            </div>
+          ) : (
+            <span className="text-gray-400">—</span>
+          )
+        }
+      />
+    </DataTable>
+  );
 }
 
 function useProjects() {
@@ -509,19 +557,21 @@ function useEvents() {
 
 export function LoginPage() {
   const { login } = useAuth();
+  const [authError, setAuthError] = useState<string | null>(null);
   const form = useForm<z.infer<typeof loginSchema>>({
     resolver: zodResolver(loginSchema),
     defaultValues: { identifier: "", password: "" },
   });
 
   const onSubmit = form.handleSubmit(async (values) => {
+    setAuthError(null);
     try {
       await login(values.identifier.trim(), values.password);
       toast.success("Signed in successfully");
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Unable to sign in. Check your credentials.";
-      toast.error(
+      setAuthError(
         message.includes("401") || message.toLowerCase().includes("invalid")
           ? "Invalid email / employee ID or password"
           : message,
@@ -530,128 +580,81 @@ export function LoginPage() {
   });
 
   return (
-    <div className="flex min-h-screen w-full bg-gray-50">
-      {/* ~70% — brand panel */}
-      <div className="relative hidden min-h-screen overflow-hidden bg-[#090E34] lg:flex lg:w-[70%] lg:flex-col lg:justify-between">
-        <Suspense fallback={<div className="absolute inset-0 bg-[#090E34]" />}>
-          <LoginDitherBackground />
-        </Suspense>
-
-        <div className="relative z-10 px-14 pt-12 xl:px-20">
-          <BrandMark variant="light" />
+    <div className="flex min-h-screen w-full bg-white">
+      <aside className="login-aside relative isolate hidden min-h-screen flex-col items-center overflow-hidden px-14 py-10 text-center lg:flex lg:w-[52%] xl:px-20">
+        <div className="login-backdrop absolute inset-0" aria-hidden>
+          <PixelBlast
+            variant="square"
+            pixelSize={3}
+            color="#818CF8"
+            accentColor="#E0E7FF"
+            patternScale={2.4}
+            patternDensity={1}
+            softness={0.6}
+            glow={0.5}
+            twinkle={0.25}
+            drift={0.2}
+            hoverEffect="grow"
+            enableRipples
+            edgeFade={0.25}
+            speed={1}
+            rippleSpeed={0.45}
+            rippleIntensityScale={1.4}
+            autoRipple={1.6}
+            intro={false}
+          />
         </div>
-
-        <div className="relative z-10 px-14 pb-16 xl:px-20">
-          <div className="mb-5 h-px w-12 bg-primary" />
-          <p className="mb-4 font-mono text-[11px] font-semibold uppercase tracking-[0.22em] text-primary-300">
-            Project & AMC management
-          </p>
-          <h1 className="max-w-2xl font-sans text-[2.75rem] font-bold leading-[1.15] tracking-tight text-white xl:text-5xl">
-            Projects and maintenance,
-            <br />
-            under control.
-          </h1>
-          <p className="mt-5 max-w-lg font-sans text-[15px] leading-relaxed text-white/60">
-            Manage projects, AMCs, service schedules, reports, and approvals from a single
-            workspace.
-          </p>
-
-          <div className="mt-10 grid max-w-xl grid-cols-3 gap-6 border-t border-white/10 pt-8">
-            {[
-              { label: "Projects", value: "On track" },
-              { label: "AMCs", value: "Active" },
-              { label: "Maintenance", value: "Up to date" },
-            ].map((item) => (
-              <div key={item.label}>
-                <p className="text-[11px] font-medium uppercase tracking-wider text-white/40">
-                  {item.label}
-                </p>
-                <p className="mt-1 text-sm font-semibold text-white/90">{item.value}</p>
-              </div>
-            ))}
+        <div className="pointer-events-none relative flex max-w-lg flex-1 flex-col items-center justify-center py-8">
+          <BrandCrest className="w-[min(380px,100%,52vh)] mix-blend-screen" />
+          <div className="login-copy mt-12 flex flex-col items-center">
+            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#5eeaf0]">Project &amp; AMC management</p>
+            <h1 className="mt-3 text-[26px] font-semibold leading-[1.25] tracking-tight text-white">
+              One system of record for delivery and maintenance.
+            </h1>
+            <p className="mt-3 max-w-md text-sm leading-relaxed text-[#a9b6c8]">
+              Manage projects, annual maintenance contracts, service schedules, reports and approvals from a single workspace.
+            </p>
           </div>
         </div>
-      </div>
+        <p className="login-copy relative text-xs text-[#71829a]">© {new Date().getFullYear()} Chronos</p>
+      </aside>
 
-      {/* ~30% — sign-in panel */}
-      <div className="flex min-h-screen w-full flex-col border-l border-gray-200 bg-white lg:w-[30%] lg:min-w-[24rem] lg:max-w-none">
-        <div className="flex flex-1 flex-col justify-center px-7 py-10 sm:px-9">
-          <div className="mb-8 lg:hidden">
-            <BrandMark variant="dark" />
+      <main className="login-form flex min-h-screen w-full flex-col lg:w-[48%]">
+        <div className="flex flex-1 items-center justify-center px-6 py-10">
+          <div className="w-full max-w-[360px]">
+            <div className="mb-10 lg:hidden">
+              <BrandWordmark size="md" />
+            </div>
+            <h2 className="text-2xl font-semibold tracking-tight text-gray-900">Sign in</h2>
+            <p className="mt-1.5 text-sm text-gray-500">Use your work email or employee ID.</p>
+
+            <form className="mt-8 flex flex-col gap-4" onSubmit={onSubmit} noValidate>
+              {authError ? <Message severity="error" text={authError} className="w-full" /> : null}
+              <FormField label="Email or employee ID" error={form.formState.errors.identifier?.message}>
+                <Controller
+                  control={form.control}
+                  name="identifier"
+                  render={({ field }) => <Input placeholder="name@company.com or EMP-001" autoComplete="username" autoFocus {...field} />}
+                />
+              </FormField>
+              <FormField label="Password" error={form.formState.errors.password?.message}>
+                <Controller
+                  control={form.control}
+                  name="password"
+                  render={({ field }) => <PasswordInput placeholder="Enter your password" autoComplete="current-password" {...field} />}
+                />
+              </FormField>
+              <Button type="submit" size="lg" className="mt-2 w-full" loading={form.formState.isSubmitting}>
+                Sign in
+              </Button>
+            </form>
           </div>
-
-          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
-            Sign in
-          </p>
-          <h2 className="mt-2 font-sans text-xl font-semibold tracking-tight text-gray-900">
-            Welcome back
-          </h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-gray-500">
-            Use your work email or employee ID to continue.
-          </p>
-
-          <form className="mt-8 flex flex-col gap-4" onSubmit={onSubmit}>
-            <FormField
-              label="Email or Employee ID"
-              error={form.formState.errors.identifier?.message}
-              icon={IdCard}
-            >
-              <Controller
-                control={form.control}
-                name="identifier"
-                render={({ field }) => (
-                  <IconInput
-                    placeholder="email@company.com or EMP-001"
-                    autoComplete="username"
-                    name={field.name}
-                    value={field.value}
-                    onBlur={field.onBlur}
-                    onChange={(event) => {
-                      const next =
-                        typeof event === "string"
-                          ? event
-                          : ((event as React.ChangeEvent<HTMLInputElement>).target?.value ?? "");
-                      field.onChange(next);
-                    }}
-                  />
-                )}
-              />
-            </FormField>
-
-            <FormField label="Password" error={form.formState.errors.password?.message}>
-              <Controller
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <PasswordInput
-                    icon={Lock}
-                    placeholder="Enter your password"
-                    autoComplete="current-password"
-                    name={field.name}
-                    value={field.value}
-                    onBlur={field.onBlur}
-                    onChange={field.onChange}
-                  />
-                )}
-              />
-            </FormField>
-
-            <button
-              type="submit"
-              disabled={form.formState.isSubmitting}
-              className="mt-3 flex w-full items-center justify-center rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-white transition hover:bg-primary-dark focus:outline-none focus:ring-4 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {form.formState.isSubmitting ? "Signing in..." : "Sign in"}
-            </button>
-          </form>
         </div>
-
-        <div className="border-t border-gray-100 px-7 py-4 sm:px-9">
-          <p className="font-mono text-[11px] text-gray-400">
-            Authorized personnel only · Chronos
-          </p>
-        </div>
-      </div>
+        <p className="flex items-center justify-center gap-2 px-6 py-5 text-xs text-gray-400">
+          <i className="pi pi-lock text-[11px]" aria-hidden />
+          Access is restricted to authorised personnel.
+        </p>
+      </main>
     </div>
   );
 }
@@ -868,342 +871,291 @@ export function ProjectDetailPage() {
     };
   }, [previewDoc?.blobUrl]);
 
+  const ticketSlices = useMemo<Slice[]>(() => {
+    const tones: Array<[TicketRow["status"], string]> = [
+      ["open", CHART_COLORS.red],
+      ["in_progress", CHART_COLORS.blue],
+      ["in_review", CHART_COLORS.amber],
+      ["resolved", CHART_COLORS.green],
+      ["closed", CHART_COLORS.slate],
+    ];
+    const own = (tickets.data ?? []).filter((item) => item.project_id === projectId);
+    return tones.map(([status, color]) => ({
+      label: formatLabel(status),
+      color,
+      value: own.filter((item) => item.status === status).length,
+    }));
+  }, [tickets.data, projectId]);
+
   if (!projects.isLoading && !project) {
     return (
-      <div>
+      <div className="p-6">
         <PageHeader title="Project not found" description="This project may have been removed." />
-        <Link to="/projects" className="inline-flex items-center gap-1.5 text-sm font-medium text-primary">
-          <ArrowLeft className="h-4 w-4" />
+        <Button variant="outline" icon="pi pi-arrow-left" onClick={() => navigate("/projects")}>
           Back to projects
-        </Link>
+        </Button>
       </div>
     );
   }
 
-  return (
-    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-1 flex-col bg-white">
-      <div className="shrink-0 border-b border-gray-200 px-6 pt-4 lg:px-8">
-        <Link
-          to="/projects"
-          className="mb-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-gray-500 transition hover:text-primary"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to projects
-        </Link>
+  const status = project ? projectStatus(project.status) : null;
+  const repoLabel = project?.github_repository_full_name || githubDisplayLabel(project?.github_url);
+  const openTickets = projectTickets.filter((item) => item.status !== "resolved" && item.status !== "closed");
+  const upcoming = projectEvents.filter((item) => item.status === "scheduled" || item.status === "in_progress").length;
+  const closeManaged = () => {
+    setManagedConfirmOpen(false);
+    setManagedPassword("");
+  };
 
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div className="min-w-0 pb-1">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className="rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] font-semibold tracking-wide text-primary">
-                  {project?.project_no ?? "—"}
-                </span>
-                {project ? (
-                  <Badge
-                    variant={
-                      project.status === "active"
-                        ? "success"
-                        : project.status === "on_hold"
-                          ? "warning"
-                          : project.status === "cancelled"
-                            ? "danger"
-                            : "info"
-                    }
-                    format
-                  >
-                    {project.status}
-                  </Badge>
-                ) : null}
-                {hasProjectManagement ? (
-                  <Badge variant="success" format>
-                    Project management
-                  </Badge>
-                ) : null}
-                {project?.github_url ? (
-                  <a
-                    href={project.github_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-medium text-gray-700 transition hover:border-primary/40 hover:text-primary"
-                  >
-                    <Github className="h-3.5 w-3.5" />
-                    {project.github_repository_full_name || githubDisplayLabel(project.github_url)}
-                  </a>
-                ) : null}
-              </div>
-              <h1 className="font-display text-2xl font-semibold tracking-tight text-gray-900 sm:text-[28px]">
-                {project?.name ?? "Project"}
-              </h1>
-              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <Building2 className="h-3.5 w-3.5 text-primary/70" />
-                  {project?.client_name ?? "—"}
-                </span>
-                {project?.customer_name ? (
-                  <>
-                    <span className="text-gray-300">·</span>
+  return (
+    <div className="flex min-h-[calc(100dvh-3.5rem)] flex-1 flex-col">
+      <div className="shrink-0 border-b border-[var(--ui-border)] bg-white px-4 pt-4 lg:px-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            {project ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="ui-page-title">{project.name}</h1>
+                  {status ? <Badge variant={status.tone}>{status.label}</Badge> : null}
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-gray-500">
+                  <span className="font-mono text-xs text-gray-600">{project.project_no}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="pi pi-building text-xs text-gray-400" aria-hidden />
+                    {project.client_name}
+                  </span>
+                  {project.customer_name ? (
                     <span className="inline-flex items-center gap-1.5">
-                      <User className="h-3.5 w-3.5 text-success/80" />
+                      <i className="pi pi-user text-xs text-gray-400" aria-hidden />
                       {project.customer_name}
                     </span>
-                  </>
-                ) : null}
-              </p>
-            </div>
-
-            <nav className="-mb-px flex gap-1 overflow-x-auto pb-px" aria-label="Project sections">
-              {tabs.map((tab) => {
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => goToProjectTab(tab.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-t-lg border-b-2 px-3.5 py-2.5 text-sm font-medium transition-colors ${
-                      active
-                        ? "border-primary bg-primary/[0.04] text-primary"
-                        : "border-transparent text-gray-500 hover:bg-gray-50 hover:text-gray-800"
-                    }`}
-                  >
-                    {tab.label}
-                    {"count" in tab && tab.count !== undefined ? (
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                          active ? "bg-primary text-white" : "bg-gray-100 text-gray-500"
-                        }`}
-                      >
-                        {tab.count}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-        </div>
-
-        <div
-          className={cn(
-            "flex min-h-0 flex-1 flex-col px-6 py-6 lg:px-8",
-            activeTab === "issues" ? "overflow-hidden" : "overflow-y-auto",
-          )}
-        >
-        {activeTab === "details" ? (
-          <div className="space-y-8">
-            <section>
-              <div className="mb-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="h-4 w-1 rounded-full bg-primary" />
-                  <h2 className="text-sm font-semibold text-gray-900">Overview</h2>
-                </div>
-                {canEditProject && project ? (
-                  <button
-                    type="button"
-                    onClick={() => setEditOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-primary/30 hover:text-primary"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                ) : null}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {[
-                  { label: "Project No", value: project?.project_no, mono: true },
-                  { label: "Project name", value: project?.name },
-                  { label: "Status", value: project?.status ? formatLabel(project.status) : null },
-                  { label: "Client company", value: project?.client_name },
-                  { label: "Customer name", value: project?.customer_name },
-                  { label: "Company address", value: project?.company_address },
-                  {
-                    label: "GitHub",
-                    value: project?.github_repository_full_name || project?.github_url,
-                    href: project?.github_url,
-                  },
-                ].map((item) => (
-                  <div
-                    key={item.label}
-                    className="rounded-xl border border-gray-100 bg-gray-50/70 px-3.5 py-3"
-                  >
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">{item.label}</p>
-                    <p className={`mt-1 text-sm font-medium text-gray-900 ${"mono" in item && item.mono ? "font-mono" : ""}`}>
-                      {"href" in item && item.href && item.value?.trim() ? (
-                        <a
-                          href={item.href}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 text-primary hover:underline"
-                        >
-                          <Github className="h-3.5 w-3.5 shrink-0" />
-                          {item.value}
-                        </a>
-                      ) : item.value?.trim() ? (
-                        item.value
-                      ) : (
-                        "—"
-                      )}
-                    </p>
-                  </div>
-                ))}
-              </div>
-              {(hasProjectManagement || user?.role === "admin") && project ? (
-                <div className="mt-3 flex flex-col gap-3 rounded-xl border border-gray-100 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900">Project management</p>
-                    <p className="mt-0.5 text-xs text-gray-500">
-                      {project.is_managed_project
-                        ? "Epics, Stories, Sprints, and the Issues tab are enabled for delivery work."
-                        : project.status === "active"
-                          ? "Active projects include project management. Save the project or run the latest migration to activate Issues."
-                          : "Set status to Active to unlock Epics, Stories, Sprints, and the Issues tab."}
-                    </p>
-                  </div>
-                  {project.is_managed_project || project.status === "active" ? (
-                    <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700">
-                      <ShieldCheck className="h-4 w-4" />
-                      {project.is_managed_project ? "Enabled" : "Included with Active"}
-                    </span>
-                  ) : canEnableProjectManagement ? (
-                    <Button
-                      type="button"
-                      size="default"
-                      className="h-11 min-w-[9.5rem] shrink-0 px-5 text-sm font-semibold"
-                      disabled={managedMutation.isPending}
-                      onClick={() => {
-                        setManagedPassword("");
-                        setManagedConfirmOpen(true);
-                      }}
-                    >
-                      Enable early
-                    </Button>
+                  ) : null}
+                  {project.github_url ? (
+                    <a href={project.github_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:text-[#1d4ed8]">
+                      <i className="pi pi-github text-xs" aria-hidden />
+                      {repoLabel}
+                    </a>
                   ) : null}
                 </div>
-              ) : null}
-              {project?.details ? (
-                <div className="mt-3 rounded-xl border border-gray-100 bg-gradient-to-br from-primary/[0.03] to-transparent px-4 py-3.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-primary/70">Details</p>
-                  <p className="mt-1.5 text-sm leading-6 text-gray-700 whitespace-pre-wrap">{project.details}</p>
-                </div>
-              ) : null}
-            </section>
-
-            <section>
-              <div className="mb-4 flex items-center gap-2">
-                <span className="h-4 w-1 rounded-full bg-success" />
-                <h2 className="text-sm font-semibold text-gray-900">Team</h2>
+              </>
+            ) : (
+              <div className="space-y-2">
+                <Skeleton width="260px" height="26px" />
+                <Skeleton width="340px" height="16px" />
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                  <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-gray-400">
-                    Team leads ({teamLeads.length})
-                  </p>
-                  {teamLeads.length > 0 ? (
-                    <div className="space-y-3">
-                      {teamLeads.map((lead) => (
-                        <div key={lead.id} className="flex items-center gap-3">
-                          <UserAvatar name={lead.name} userId={lead.id} hasAvatar={lead.has_avatar} size="md" />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-gray-900">{lead.name}</p>
-                            <p className="truncate text-xs text-gray-500">{lead.designation || lead.email}</p>
-                            <span className="mt-1 inline-flex rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
-                              Lead
-                            </span>
+            )}
+          </div>
+          {canEditProject && project ? (
+            <div className="shrink-0">
+              <Button variant="outline" icon="pi pi-pencil" onClick={() => setEditOpen(true)}>
+                Edit project
+              </Button>
+            </div>
+          ) : null}
+        </div>
+
+        <nav className="-mx-3 mt-2 overflow-x-auto" aria-label="Project sections">
+          <TabMenu
+            model={tabs.map((tab) => ({
+              label: tab.label,
+              template: (_item, options) => (
+                <a className={options.className} onClick={options.onClick} role="tab" aria-selected={activeTab === tab.id}>
+                  <span className="whitespace-nowrap">{tab.label}</span>
+                  {"count" in tab && tab.count !== undefined ? <span className="ui-count">{tab.count}</span> : null}
+                </a>
+              ),
+            }))}
+            activeIndex={Math.max(0, tabs.findIndex((tab) => tab.id === activeTab))}
+            onTabChange={(event) => goToProjectTab(tabs[event.index].id)}
+          />
+        </nav>
+      </div>
+
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col px-4 py-5 lg:px-6",
+          activeTab === "issues" ? "overflow-hidden" : "overflow-y-auto",
+          (activeTab === "issues" || activeTab === "calendar" || activeTab === "reports" || activeTab === "releases") && "bg-white",
+        )}
+      >
+        {activeTab === "details" && !project ? (
+          <div className="space-y-4">
+            <Skeleton height="96px" />
+            <Skeleton height="320px" />
+          </div>
+        ) : null}
+        {activeTab === "details" && project ? (
+          <div className="mx-auto w-full max-w-[1600px] space-y-4">
+            <div className="ui-metrics">
+              {[
+                { label: "Open tickets", value: openTickets.length, note: `${openTickets.filter((t) => t.priority === "P1").length} at P1 priority` },
+                { label: "Resolved tickets", value: projectTickets.length - openTickets.length, note: `${projectTickets.length} raised in total` },
+                { label: "Scheduled events", value: upcoming, note: `${projectEvents.length} on the calendar` },
+                { label: "Team size", value: teamLeads.length + members.length, note: `${teamLeads.length} ${teamLeads.length === 1 ? "lead" : "leads"}, ${members.length} ${members.length === 1 ? "member" : "members"}` },
+              ].map((metric) => (
+                <div key={metric.label} className="ui-metric">
+                  <p className="ui-overline">{metric.label}</p>
+                  <p className="ui-metric-value mt-1.5">{metric.value}</p>
+                  <p className="mt-0.5 truncate text-xs text-gray-500">{metric.note}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid items-start gap-4 xl:grid-cols-3">
+              <div className="min-w-0 space-y-4 xl:col-span-2">
+                <Section title="Overview" flush>
+                  <dl className="ui-dl">
+                    {[
+                      { label: "Project number", value: project?.project_no, mono: true },
+                      { label: "Status", value: status?.label },
+                      { label: "Project name", value: project?.name },
+                      { label: "Client company", value: project?.client_name },
+                      { label: "Customer name", value: project?.customer_name },
+                      { label: "Repository", value: repoLabel, href: project?.github_url },
+                    ].map((item) => (
+                      <div key={item.label}>
+                        <dt>{item.label}</dt>
+                        <dd className={item.mono ? "font-mono" : undefined}>
+                          {item.href && item.value?.trim() ? (
+                            <a href={item.href} target="_blank" rel="noreferrer" className="ui-link">{item.value}</a>
+                          ) : (
+                            item.value?.trim() || "—"
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                    <div className="md:col-span-2">
+                      <dt>Company address</dt>
+                      <dd className="whitespace-pre-wrap">{project?.company_address?.trim() || "—"}</dd>
+                    </div>
+                  </dl>
+                </Section>
+
+                <Section title="Description">
+                  {project?.details?.trim() ? (
+                    <div className="max-w-[80ch] text-[13px] text-gray-700">
+                      <FormatChatMessage text={project.details} />
+                    </div>
+                  ) : (
+                    <p className="text-[13px] text-gray-400">No description has been added.</p>
+                  )}
+                </Section>
+
+                <Section title="Contact persons" meta={contacts.length} flush>
+                  <DataTable value={contacts} emptyMessage={<EmptyState icon="pi pi-address-book" text="No contacts added." />}>
+                    <Column field="name" header="Name" bodyClassName="font-medium" />
+                    <Column header="Designation" body={(c: ContactPerson) => c.designation || "—"} />
+                    <Column header="Email" body={(c: ContactPerson) => (c.email ? <a className="ui-link" href={`mailto:${c.email}`}>{c.email}</a> : "—")} />
+                    <Column header="Phone" body={(c: ContactPerson) => c.phone || "—"} />
+                  </DataTable>
+                </Section>
+
+                <Section title="Documents" meta={documents.length} flush>
+                  <DataTable
+                    value={documents}
+                    dataKey="id"
+                    rowHover
+                    className="ui-table-clickable"
+                    onRowClick={(event) => void openDocumentPreview(event.data as ProjectDocument)}
+                    emptyMessage={<EmptyState icon="pi pi-folder-open" text="No documents uploaded." />}
+                  >
+                    <Column
+                      header="Document"
+                      body={(doc: ProjectDocument) => (
+                        <span className="flex items-center gap-2.5">
+                          <i className="pi pi-file text-gray-400" aria-hidden />
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-gray-900">{doc.title || doc.filename}</span>
+                            {doc.title ? <span className="block truncate text-xs text-gray-500">{doc.filename}</span> : null}
+                          </span>
+                        </span>
+                      )}
+                    />
+                    <Column header="Category" body={(doc: ProjectDocument) => documentCategoryLabel(doc.category)} />
+                    <Column header="Uploaded" body={(doc: ProjectDocument) => (doc.created_at ? formatDate(doc.created_at) : "—")} />
+                    <Column
+                      align="right"
+                      style={{ width: 56 }}
+                      body={(doc: ProjectDocument) => (
+                        <IconButton
+                          icon="pi pi-eye"
+                          label={`Preview ${doc.filename}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void openDocumentPreview(doc);
+                          }}
+                        />
+                      )}
+                    />
+                  </DataTable>
+                </Section>
+              </div>
+
+              <div className="min-w-0 space-y-4">
+                <Section title="Team" meta={teamLeads.length + members.length} flush>
+                  {teamLeads.length + members.length === 0 ? (
+                    <EmptyState icon="pi pi-users" text="No team assigned." />
+                  ) : (
+                    <div className="max-h-[420px] overflow-y-auto">
+                      {[...teamLeads.map((p) => ({ p, lead: true })), ...members.map((p) => ({ p, lead: false }))].map(({ p, lead }) => (
+                        <div key={p.id} className="ui-row">
+                          <UserAvatar name={p.name} userId={p.id} hasAvatar={p.has_avatar} size="md" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-medium text-gray-900">{p.name}</p>
+                            <p className="truncate text-xs text-gray-500">{p.designation || p.email}</p>
                           </div>
+                          {lead ? <Badge variant="info">Lead</Badge> : null}
                         </div>
                       ))}
                     </div>
-                  ) : (
-                    <p className="text-sm text-gray-400">Unassigned</p>
                   )}
-                </div>
-                <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-                  <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-gray-400">
-                    Members ({members.length})
-                  </p>
-                  {members.length === 0 ? (
-                    <p className="text-sm text-gray-400">No members assigned</p>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {members.map((member) => (
-                        <div key={member.id} className="flex items-center gap-3">
-                          <UserAvatar name={member.name} userId={member.id} hasAvatar={member.has_avatar} />
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-gray-900">{member.name}</p>
-                            <p className="truncate text-xs text-gray-500">{member.designation || member.email}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </section>
+                </Section>
 
-            <section>
-              <div className="mb-4 flex items-center gap-2">
-                <span className="h-4 w-1 rounded-full bg-info" />
-                <h2 className="text-sm font-semibold text-gray-900">Contact persons</h2>
-              </div>
-              {contacts.length === 0 ? (
-                <p className="text-sm text-gray-400">No contacts added.</p>
-              ) : (
-                <div className="overflow-hidden rounded-xl border border-gray-100">
-                  <table className="w-full text-left text-sm">
-                    <thead className="bg-gray-50/80">
-                      <tr className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                        <th className="px-4 py-2.5 font-semibold">Name</th>
-                        <th className="px-4 py-2.5 font-semibold">Designation</th>
-                        <th className="px-4 py-2.5 font-semibold">Email</th>
-                        <th className="px-4 py-2.5 font-semibold">Phone</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-50">
-                      {contacts.map((person, index) => (
-                        <tr key={`${person.name}-${index}`} className="hover:bg-gray-50/50">
-                          <td className="px-4 py-3 font-medium text-gray-900">{person.name}</td>
-                          <td className="px-4 py-3 text-gray-600">{person.designation || "—"}</td>
-                          <td className="px-4 py-3 text-gray-600">{person.email || "—"}</td>
-                          <td className="px-4 py-3 text-gray-600">{person.phone || "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
+                <Section
+                  title="Tickets by status"
+                  action={<button type="button" className="ui-link" onClick={() => goToProjectTab("tickets")}>View tickets</button>}
+                >
+                  <BarChart slices={ticketSlices} horizontal />
+                </Section>
 
-            <section>
-              <div className="mb-4 flex items-center gap-2">
-                <span className="h-4 w-1 rounded-full bg-warning" />
-                <h2 className="text-sm font-semibold text-gray-900">Documents</h2>
+                {(hasProjectManagement || user?.role === "admin") && project ? (
+                  <Section
+                    title="Project management"
+                    action={
+                      project.is_managed_project ? (
+                        <Badge variant="success">Enabled</Badge>
+                      ) : project.status === "active" ? (
+                        <Badge variant="info">Included</Badge>
+                      ) : (
+                        <Badge>Disabled</Badge>
+                      )
+                    }
+                  >
+                    <p className="text-[13px] leading-5 text-gray-600">
+                      {project.is_managed_project
+                        ? "Epics, stories, sprints and the Issues tab are enabled for delivery work."
+                        : project.status === "active"
+                          ? "Active projects include project management. Save the project or run the latest migration to activate Issues."
+                          : "Set the status to Active to unlock epics, stories, sprints and the Issues tab."}
+                    </p>
+                    {!hasProjectManagement && canEnableProjectManagement ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="mt-3"
+                        disabled={managedMutation.isPending}
+                        onClick={() => {
+                          setManagedPassword("");
+                          setManagedConfirmOpen(true);
+                        }}
+                      >
+                        Enable early
+                      </Button>
+                    ) : null}
+                  </Section>
+                ) : null}
               </div>
-              {documents.length === 0 ? (
-                <p className="text-sm text-gray-400">No documents uploaded.</p>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {documents.map((doc) => (
-                    <button
-                      key={doc.id}
-                      type="button"
-                      onClick={() => openDocumentPreview(doc)}
-                      className="flex items-center gap-3 rounded-xl border border-gray-100 bg-white px-3.5 py-3 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-primary/25 hover:bg-primary/[0.03]"
-                    >
-                      <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <FileText className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-semibold text-gray-900">
-                          {doc.title || doc.filename}
-                        </span>
-                        <span className="block truncate text-xs text-gray-500">
-                          {documentCategoryLabel(doc.category)} · {doc.filename}
-                        </span>
-                      </span>
-                      <Eye className="h-4 w-4 shrink-0 text-primary/70" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
+            </div>
           </div>
         ) : null}
 
@@ -1217,6 +1169,8 @@ export function ProjectDetailPage() {
               projectId={projectId}
               canManage={canManageReports}
               openIssueId={issuesFocusId}
+              hasGithub={Boolean(project.github_repository_id || project.github_url)}
+              githubRepoName={project.github_repository_full_name}
               members={[
                 ...projectLeads(project),
                 ...((project.members ?? []).filter((m) => !projectLeadIds(project).includes(m.id))),
@@ -1260,48 +1214,14 @@ export function ProjectDetailPage() {
         ) : null}
 
         {activeTab === "approvals" ? (
-          projectApprovals.length === 0 ? (
-            <p className="py-10 text-center text-sm text-gray-400">No approvals linked to this project.</p>
-          ) : (
-            <div className="divide-y divide-gray-50">
-              {projectApprovals.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <p className="font-mono text-[11px] text-gray-500">
-                      {formatLabel(item.entity_type)} #{item.entity_id}
-                    </p>
-                    <div className="mt-1">
-                      <Badge variant={approvalVariant(item.status)} pulse={item.status === "pending"} format>
-                        {item.status}
-                      </Badge>
-                    </div>
-                  </div>
-                  {item.status === "pending" ? (
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={approvalMutation.isPending}
-                        onClick={() => approvalMutation.mutate({ id: item.id, approved: false })}
-                      >
-                        Reject
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={approvalMutation.isPending}
-                        onClick={() => approvalMutation.mutate({ id: item.id, approved: true })}
-                      >
-                        Approve
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          )
+          <Section title="Approvals" meta={projectApprovals.length} flush>
+            <ApprovalsTable
+              rows={projectApprovals}
+              pending={approvalMutation.isPending}
+              empty="No approvals linked to this project."
+              onDecide={(decision) => approvalMutation.mutate(decision)}
+            />
+          </Section>
         ) : null}
         </div>
 
@@ -1331,14 +1251,7 @@ export function ProjectDetailPage() {
                     Download
                   </a>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={closeDocumentPreview}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
-                  aria-label="Close preview"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <IconButton icon="pi pi-times" label="Close preview" onClick={closeDocumentPreview} />
               </div>
             </div>
             <div className="min-h-0 flex-1 bg-gray-100 p-3">
@@ -1387,71 +1300,40 @@ export function ProjectDetailPage() {
         </Modal>
       </Backdrop>
 
-      <Backdrop
-        isOpen={managedConfirmOpen}
-        onOpenChange={(open) => {
-          if (!open) {
-            setManagedConfirmOpen(false);
-            setManagedPassword("");
-          }
-        }}
+      <FormDialog
+        open={managedConfirmOpen}
+        title="Enable project management"
+        width={460}
+        onHide={closeManaged}
+        footer={
+          <>
+            <Button variant="outline" disabled={managedMutation.isPending} onClick={closeManaged}>
+              Cancel
+            </Button>
+            <Button disabled={!managedPassword.trim()} loading={managedMutation.isPending} onClick={() => managedMutation.mutate(managedPassword)}>
+              Enable
+            </Button>
+          </>
+        }
       >
-        <Modal>
-          <div
-            className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]"
-            role="dialog"
-            aria-modal="true"
-          >
-            <DialogHeader className="border-b border-gray-100 px-5 py-4">
-              <DialogTitle>Enable project management</DialogTitle>
-              <DialogDescription>
-                This permanently unlocks Issues (Epics, Stories, Sprints) for this project. Enter
-                your admin password to confirm. This cannot be reversed.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogBody className="space-y-3 px-5 py-4">
-              <FormField label="Your password" icon={Lock}>
-                <PasswordInput
-                  value={managedPassword}
-                  onChange={setManagedPassword}
-                  autoComplete="current-password"
-                  placeholder="Confirm with your password"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && managedPassword.trim()) {
-                      e.preventDefault();
-                      managedMutation.mutate(managedPassword);
-                    }
-                  }}
-                />
-              </FormField>
-            </DialogBody>
-            <DialogFooter className="gap-2 border-t border-gray-100 px-5 py-3">
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                className="h-10 min-w-[5.5rem]"
-                disabled={managedMutation.isPending}
-                onClick={() => {
-                  setManagedConfirmOpen(false);
-                  setManagedPassword("");
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                size="default"
-                className="h-10 min-w-[7.5rem] px-4 font-semibold"
-                disabled={!managedPassword.trim() || managedMutation.isPending}
-                onClick={() => managedMutation.mutate(managedPassword)}
-              >
-                {managedMutation.isPending ? "Enabling…" : "Confirm enable"}
-              </Button>
-            </DialogFooter>
-          </div>
-        </Modal>
-      </Backdrop>
+        <div className="space-y-4">
+          <Message severity="warn" className="w-full" text="This permanently unlocks Issues (epics, stories, sprints) for this project and cannot be reversed." />
+          <FormField label="Admin password">
+            <PasswordInput
+              value={managedPassword}
+              onChange={setManagedPassword}
+              autoComplete="current-password"
+              placeholder="Confirm with your password"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && managedPassword.trim()) {
+                  e.preventDefault();
+                  managedMutation.mutate(managedPassword);
+                }
+              }}
+            />
+          </FormField>
+        </div>
+      </FormDialog>
 
       {project && editOpen ? (
         <ProjectEditDrawer project={project} open={editOpen} onClose={() => setEditOpen(false)} />
@@ -1460,49 +1342,35 @@ export function ProjectDetailPage() {
   );
 }
 
+function reportVariant(status: string): "success" | "warning" | "danger" | "info" | "neutral" {
+  if (status === "approved") return "success";
+  if (status === "rejected") return "danger";
+  if (status === "submitted") return "info";
+  return "neutral";
+}
+
 export function ReportsPage() {
   const reports = useReports();
+  const projects = useProjects();
+  const navigate = useNavigate();
+  const rows = reports.data ?? [];
+  const projectName = (id: number) => projects.data?.find((p) => p.id === id)?.name ?? `Project #${id}`;
   return (
     <div>
       <PageHeader
         title="Reports"
         description="Track report submission status across all active projects."
-        action={
-          <Link to="/reports/new">
-            <Button>New submission</Button>
-          </Link>
-        }
+        action={<Button icon="pi pi-plus" onClick={() => navigate("/reports/new")}>New submission</Button>}
       />
-      <DataPanel title="All reports" count={(reports.data ?? []).length}>
-        <TableContainer>
-          <Table>
-            <TableHead>
-              <TableHeaderRow>
-                <TableHeaderCell>ID</TableHeaderCell>
-                <TableHeaderCell>Project</TableHeaderCell>
-                <TableHeaderCell>Period</TableHeaderCell>
-                <TableHeaderCell>Status</TableHeaderCell>
-                <TableHeaderCell>Created</TableHeaderCell>
-              </TableHeaderRow>
-            </TableHead>
-            <TableBody>
-              {(reports.data ?? []).map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell mono>#{item.id}</TableCell>
-                  <TableCell mono>{item.project_id}</TableCell>
-                  <TableCell mono>{item.period}</TableCell>
-                  <TableCell>
-                    <Badge variant={item.status === "approved" ? "success" : "warning"} format>
-                      {item.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell mono>{formatDate(item.created_at)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </DataPanel>
+      <Section title="All reports" meta={rows.length} flush>
+        <DataTable value={rows} dataKey="id" rowHover loading={reports.isLoading} paginator={rows.length > 20} rows={20} emptyMessage={reports.isLoading ? " " : <EmptyState icon="pi pi-file" text="No reports submitted yet." />}>
+          <Column field="id" header="ID" sortable body={(item: ReportRow) => <span className="font-mono text-xs text-gray-500">#{item.id}</span>} />
+          <Column field="project_id" header="Project" sortable body={(item: ReportRow) => <Link className="ui-link" to={`/projects/${item.project_id}?tab=reports`}>{projectName(item.project_id)}</Link>} />
+          <Column field="period" header="Period" sortable />
+          <Column field="status" header="Status" sortable body={(item: ReportRow) => <Badge variant={reportVariant(item.status)} format>{item.status}</Badge>} />
+          <Column field="created_at" header="Created" sortable body={(item: ReportRow) => formatDate(item.created_at)} />
+        </DataTable>
+      </Section>
     </div>
   );
 }
@@ -1525,37 +1393,41 @@ export function NewReportPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["reports"] });
       form.reset({ data_json: "{\"summary\":\"\"}" });
+      toast.success("Report draft saved");
     },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   return (
-    <div className="w-full">
+    <div className="max-w-3xl">
       <PageHeader title="New report" description="Capture and submit a recurring support report." />
       <FormPanel title="Report details">
-        <form className="grid gap-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
-          <Field label="Template ID" error={form.formState.errors.template_id?.message}>
-            <Input list="templates" {...form.register("template_id")} />
-            <datalist id="templates">
+        <form className="grid gap-4 sm:grid-cols-2" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
+          <Field label="Template" error={form.formState.errors.template_id?.message}>
+            <Select {...form.register("template_id")}>
+              <option value="" disabled>Select a template</option>
               {(templates.data ?? []).map((template) => (
                 <option key={template.id} value={template.id}>{template.name}</option>
               ))}
-            </datalist>
+            </Select>
           </Field>
-          <Field label="Project ID" error={form.formState.errors.project_id?.message}>
-            <Input list="projects" {...form.register("project_id")} />
-            <datalist id="projects">
+          <Field label="Project" error={form.formState.errors.project_id?.message}>
+            <Select {...form.register("project_id")}>
+              <option value="" disabled>Select a project</option>
               {(projects.data ?? []).map((project) => (
                 <option key={project.id} value={project.id}>{project.name}</option>
               ))}
-            </datalist>
+            </Select>
           </Field>
           <Field label="Period" error={form.formState.errors.period?.message}>
-            <Input placeholder="Jul-2026" {...form.register("period")} />
+            <Input placeholder="Jul-2026" {...bind(form.register("period"))} />
           </Field>
-          <Field label="Report JSON" error={form.formState.errors.data_json?.message}>
-            <Textarea className="min-h-48 font-mono text-xs" {...form.register("data_json")} />
-          </Field>
-          <Button type="submit" className="w-full">Save draft</Button>
+          <FormField label="Report data (JSON)" error={form.formState.errors.data_json?.message} className="sm:col-span-2">
+            <Textarea rows={10} className="font-mono" {...bind(form.register("data_json"))} />
+          </FormField>
+          <div className="flex justify-end sm:col-span-2">
+            <Button type="submit" loading={mutation.isPending}>Save draft</Button>
+          </div>
         </form>
       </FormPanel>
     </div>
@@ -1579,17 +1451,19 @@ export function AdminTemplatesPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["templates"] });
       form.reset({ type: "uptime", name: "" });
+      toast.success("Template created");
     },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   return (
     <div>
       <PageHeader title="Templates" description="Define report templates for recurring operational reporting." />
-      <div className="grid gap-6 lg:grid-cols-[minmax(280px,360px)_1fr] lg:items-start">
+      <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)] lg:items-start">
         <FormPanel title="New template" description="Create a reusable report structure.">
           <form className="grid gap-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
             <Field label="Template name" error={form.formState.errors.name?.message}>
-              <Input {...form.register("name")} />
+              <Input placeholder="e.g. Monthly uptime" {...bind(form.register("name"))} />
             </Field>
             <Field label="Type" error={form.formState.errors.type?.message}>
               <Select {...form.register("type")}>
@@ -1600,21 +1474,15 @@ export function AdminTemplatesPage() {
                 <option value="performance">Performance</option>
               </Select>
             </Field>
-            <Button type="submit" className="w-full">Create template</Button>
+            <Button type="submit" icon="pi pi-plus" loading={mutation.isPending}>Create template</Button>
           </form>
         </FormPanel>
-        <DataPanel title="All templates" count={(templates.data ?? []).length}>
-          <div className="grid gap-3 p-5">
-            {(templates.data ?? []).map((item) => (
-              <ListItem key={item.id}>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-surface-bright">{item.name}</span>
-                  <Badge variant="info" format>{item.type}</Badge>
-                </div>
-              </ListItem>
-            ))}
-          </div>
-        </DataPanel>
+        <Section title="All templates" meta={(templates.data ?? []).length} flush>
+          <DataTable value={templates.data ?? []} dataKey="id" rowHover loading={templates.isLoading} emptyMessage={templates.isLoading ? " " : <EmptyState icon="pi pi-file" text="No templates created yet." />}>
+            <Column field="name" header="Name" sortable bodyClassName="font-medium" />
+            <Column field="type" header="Type" sortable body={(item: { type: string }) => <Badge variant="info" format>{item.type}</Badge>} />
+          </DataTable>
+        </Section>
       </div>
     </div>
   );
@@ -1627,6 +1495,9 @@ export function TicketsPage() {
   const tickets = useTickets();
   const projects = useProjects();
   const [deleteTarget, setDeleteTarget] = useState<TicketRow | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [view, setView] = useState<"table" | "board">("table");
+  const navigate = useNavigate();
   const form = useForm<z.infer<typeof ticketSchema>>({
     resolver: zodResolver(ticketSchema),
     defaultValues: {
@@ -1655,6 +1526,7 @@ export function TicketsPage() {
         details: "",
         reported_on: "",
       });
+      setCreateOpen(false);
       toast.success("Ticket raised");
     },
     onError: (error: Error) => toast.error(error.message),
@@ -1679,32 +1551,51 @@ export function TicketsPage() {
     "closed",
   ];
 
+  const rows = tickets.data ?? [];
+
   return (
     <>
     <div>
       <PageHeader
         title="Tickets"
-        description={
-          canRaise
-            ? "Operational issue tracking with table and board visibility."
-            : "Tickets assigned to you."
+        description={canRaise ? "Maintenance requests across all projects." : "Tickets assigned to you."}
+        action={
+          <>
+            <SelectButton
+              className="ui-segmented"
+              value={view}
+              allowEmpty={false}
+              options={[{ label: "Table", value: "table" }, { label: "Board", value: "board" }]}
+              onChange={(event) => event.value && setView(event.value)}
+            />
+            {canRaise ? <Button icon="pi pi-plus" onClick={() => setCreateOpen(true)}>Raise ticket</Button> : null}
+          </>
         }
       />
-      <div className={`grid gap-6 lg:items-start ${canRaise ? "lg:grid-cols-[minmax(280px,360px)_1fr]" : ""}`}>
-        {canRaise ? (
-        <FormPanel title="Raise ticket" description="Log a maintenance issue from email complaints or manual intake.">
-          <form className="grid gap-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
-            <Field label="Project" error={form.formState.errors.project_id?.message}>
-              <Input list="project-list" {...form.register("project_id")} />
-              <datalist id="project-list">
+      <FormDialog
+        open={canRaise && createOpen}
+        title="Raise ticket"
+        width={720}
+        onHide={() => setCreateOpen(false)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button type="submit" form="raise-ticket" loading={mutation.isPending}>Raise ticket</Button>
+          </>
+        }
+      >
+          <form id="raise-ticket" className="grid gap-4 sm:grid-cols-2" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
+            <FormField label="Project" required error={form.formState.errors.project_id?.message} className="sm:col-span-2">
+              <Select {...form.register("project_id")}>
+                <option value="" disabled>Select a project</option>
                 {(projects.data ?? []).map((project) => (
                   <option key={project.id} value={project.id}>{project.name}</option>
                 ))}
-              </datalist>
-            </Field>
-            <Field label="Issue" error={form.formState.errors.title?.message}>
-              <Input {...form.register("title")} placeholder="Short issue title" />
-            </Field>
+              </Select>
+            </FormField>
+            <FormField label="Title" required error={form.formState.errors.title?.message} className="sm:col-span-2">
+              <Input {...bind(form.register("title"))} placeholder="Short issue title" />
+            </FormField>
             <Field label="Issue type" error={form.formState.errors.issue_type?.message}>
               <Select {...form.register("issue_type")}>
                 {TICKET_ISSUE_TYPES.map((option) => (
@@ -1726,137 +1617,88 @@ export function TicketsPage() {
               </Select>
             </Field>
             <Field label="Reported on" error={form.formState.errors.reported_on?.message}>
-              <Input type="datetime-local" {...form.register("reported_on")} />
+              <Input type="datetime-local" {...bind(form.register("reported_on"))} />
             </Field>
-            <Field label="Description" error={form.formState.errors.description?.message}>
-              <Textarea {...form.register("description")} placeholder="What happened?" />
-            </Field>
-            <Field label="Additional details" error={form.formState.errors.details?.message}>
-              <Textarea {...form.register("details")} placeholder="Environment, URLs, error messages…" />
-            </Field>
-            <Button type="submit" className="w-full" disabled={mutation.isPending}>
-              {mutation.isPending ? "Raising…" : "Raise ticket"}
-            </Button>
+            <FormField label="Description" required error={form.formState.errors.description?.message} className="sm:col-span-2">
+              <Controller control={form.control} name="description" render={({ field }) => (
+                <FormattedTextarea compact emoji={false} rows={4} value={field.value ?? ""} onChange={field.onChange} placeholder="What happened?" />
+              )} />
+            </FormField>
+            <FormField label="Additional details" error={form.formState.errors.details?.message} className="sm:col-span-2">
+              <Controller control={form.control} name="details" render={({ field }) => (
+                <FormattedTextarea compact emoji={false} rows={3} value={field.value ?? ""} onChange={field.onChange} placeholder="Environment, URLs, error messages" />
+              )} />
+            </FormField>
           </form>
-        </FormPanel>
-        ) : null}
-        <div className="space-y-4">
-          <DataPanel title={canRaise ? "All tickets" : "Assigned tickets"} count={(tickets.data ?? []).length}>
-            <TableContainer>
-              <Table>
-                <TableHead>
-                  <TableHeaderRow>
-                    <TableHeaderCell>Ticket</TableHeaderCell>
-                    <TableHeaderCell>Type</TableHeaderCell>
-                    <TableHeaderCell>Priority</TableHeaderCell>
-                    <TableHeaderCell>Status</TableHeaderCell>
-                    <TableHeaderCell>Reported</TableHeaderCell>
-                    {canRaise ? <TableHeaderCell className="text-right">Actions</TableHeaderCell> : null}
-                  </TableHeaderRow>
-                </TableHead>
-                <TableBody>
-                  {(tickets.data ?? []).map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell>
-                        <Link className="font-medium text-surface-bright hover:text-primary" to={`/tickets/${item.id}`}>
-                          #{item.ticket_number ?? item.id} · {item.title}
-                        </Link>
-                      </TableCell>
-                      <TableCell muted>{issueTypeLabelFromValue(item.issue_type)}</TableCell>
-                      <TableCell>
-                        <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={ticketStatusVariant(item.status)} pulse={item.status === "open"} format>
-                          {item.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell mono>{formatDate(item.reported_on ?? item.created_at)}</TableCell>
-                      {canRaise ? (
-                        <TableCell className="text-right">
-                          <TableActions>
-                            <TableIconButton
-                              label={`Delete ticket #${item.ticket_number ?? item.id}`}
-                              variant="danger"
-                              onClick={() => setDeleteTarget(item)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </TableIconButton>
-                          </TableActions>
-                        </TableCell>
-                      ) : null}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          </DataPanel>
-          <div className="grid gap-4 xl:grid-cols-4">
-            {columns.map((column) => (
-              <Card key={column} className="px-4 py-3">
-                <h3 className="mb-3 text-xs font-medium text-on-surface-variant">
-                  {formatLabel(column)}
-                </h3>
-                <div className="grid gap-3">
-                  {(tickets.data ?? [])
-                    .filter((ticket) => ticket.status === column)
-                    .map((item) => (
-                      <ListItem key={item.id}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-surface-bright">{item.title}</span>
+      </FormDialog>
+      {view === "table" ? (
+          <Section title={canRaise ? "All tickets" : "Assigned tickets"} meta={rows.length} flush>
+            <DataTable
+              value={rows}
+              dataKey="id"
+              rowHover
+              className="ui-table-clickable"
+              loading={tickets.isLoading}
+              paginator={rows.length > 20}
+              rows={20}
+              onRowClick={(event) => navigate(`/tickets/${(event.data as TicketRow).id}`)}
+              emptyMessage={tickets.isLoading ? " " : <EmptyState icon="pi pi-ticket" text="No tickets to show." />}
+            >
+              <Column field="title" header="Ticket" sortable body={(item: TicketRow) => (
+                <Link className="font-medium text-gray-900 hover:text-[#1d4ed8]" to={`/tickets/${item.id}`} onClick={(e) => e.stopPropagation()}>
+                  <span className="mr-2 font-mono text-xs text-gray-500">#{item.ticket_number ?? item.id}</span>{item.title}
+                </Link>
+              )} />
+              <Column field="issue_type" header="Type" sortable body={(item: TicketRow) => issueTypeLabelFromValue(item.issue_type)} />
+              <Column field="priority" header="Priority" sortable body={(item: TicketRow) => <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge>} />
+              <Column field="status" header="Status" sortable body={(item: TicketRow) => <Badge variant={ticketStatusVariant(item.status)} format>{item.status}</Badge>} />
+              <Column field="created_at" header="Reported" sortable body={(item: TicketRow) => <span className="whitespace-nowrap">{formatDate(item.reported_on ?? item.created_at)}</span>} />
+              {canRaise ? (
+                <Column align="right" style={{ width: 56 }} body={(item: TicketRow) => (
+                  <IconButton icon="pi pi-trash" label={`Delete ticket #${item.ticket_number ?? item.id}`} onClick={(event) => { event.stopPropagation(); setDeleteTarget(item); }} />
+                )} />
+              ) : null}
+            </DataTable>
+          </Section>
+      ) : (
+          <div className="grid items-start gap-3 md:grid-cols-3 xl:grid-cols-5">
+            {columns.map((column) => {
+              const items = rows.filter((ticket) => ticket.status === column);
+              return (
+              <div key={column} className="rounded border border-gray-200 bg-[#eceef2] p-2">
+                <div className="mb-2 flex items-center justify-between px-1 pt-1">
+                  <h3 className="ui-overline">{formatLabel(column)}</h3>
+                  <span className="text-xs tabular-nums text-gray-500">{items.length}</span>
+                </div>
+                <div className="grid gap-2">
+                  {items.map((item) => (
+                      <Link key={item.id} to={`/tickets/${item.id}`} className="block rounded border border-gray-200 bg-white p-3 hover:border-[#9fb4d6]">
+                        <p className="text-[13px] font-medium text-gray-900">{item.title}</p>
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] text-gray-500">#{item.ticket_number ?? item.id}</span>
                           <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge>
                         </div>
-                      </ListItem>
+                      </Link>
                     ))}
+                  {items.length === 0 ? <p className="py-4 text-center text-xs text-gray-400">No tickets</p> : null}
                 </div>
-              </Card>
-            ))}
+              </div>
+              );
+            })}
           </div>
-        </div>
-      </div>
+      )}
     </div>
 
-      <Backdrop
-        isOpen={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open && !deleteMutation.isPending) setDeleteTarget(null);
-        }}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete ticket"
+        confirmLabel="Delete ticket"
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
       >
-        <Modal>
-          <div
-            className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none"
-            role="alertdialog"
-            aria-modal="true"
-          >
-            <h3 className="text-base font-semibold text-gray-900">Delete ticket?</h3>
-            <p className="mt-2 text-sm text-gray-600">
-              Delete{" "}
-              <strong>
-                #{deleteTarget?.ticket_number ?? deleteTarget?.id} · {deleteTarget?.title}
-              </strong>
-              ? This removes the ticket, comments, and attachments. This cannot be undone.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleteMutation.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={deleteMutation.isPending}
-                onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
-              >
-                {deleteMutation.isPending ? "Deleting…" : "Delete ticket"}
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      </Backdrop>
+        Delete <strong className="text-gray-900">#{deleteTarget?.ticket_number ?? deleteTarget?.id} · {deleteTarget?.title}</strong>? The ticket, its comments and attachments will be permanently removed.
+      </ConfirmDialog>
     </>
   );
 }
@@ -1885,30 +1727,21 @@ export function TicketDetailPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title={ticket.data ? `Ticket #${ticket.data.ticket_number ?? ticket.data.id}` : "Ticket detail"}
-        description="Maintenance issue tracking with conversation, resolution, attachments, and history."
+        description={ticket.data?.title ?? "Maintenance issue tracking."}
         action={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             {ticket.data?.project_id ? (
-              <Link
-                to={`/projects/${ticket.data.project_id}`}
-                className="inline-flex h-9 items-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
-              >
-                Back to project
-              </Link>
+              <Button variant="outline" icon="pi pi-briefcase" onClick={() => navigate(`/projects/${ticket.data!.project_id}?tab=tickets`)}>
+                Open project
+              </Button>
             ) : null}
-            <button
-              type="button"
-              onClick={closeTicketPage}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
-              aria-label="Close ticket"
-            >
-              <X className="size-4" />
+            <Button variant="outline" icon="pi pi-times" onClick={closeTicketPage} aria-label="Close ticket">
               Close
-            </button>
-          </div>
+            </Button>
+          </>
         }
       />
       <TicketDetailPanel
@@ -1935,25 +1768,27 @@ export function CalendarPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["calendar"] });
       form.reset({ owner_id: user?.id ?? 1, type: "custom", title: "", due_date: "" });
+      toast.success("Event scheduled");
     },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader title="Calendar" description="Shared operational due dates, reminders, and recurring support events." />
-      <div className="grid gap-4 xl:grid-cols-[360px_1fr]">
-        <Card className="px-6 py-5">
+      <div className="grid items-start gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
+        <Section title="Schedule event">
           <form className="grid gap-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
             <Field label="Title" error={form.formState.errors.title?.message}>
-              <Input {...form.register("title")} />
+              <Input {...bind(form.register("title"))} />
             </Field>
-            <Field label="Project ID">
-              <Input list="calendar-projects" {...form.register("project_id")} />
-              <datalist id="calendar-projects">
+            <Field label="Project">
+              <Select {...form.register("project_id")}>
+                <option value="">No project</option>
                 {(projects.data ?? []).map((project) => (
                   <option key={project.id} value={project.id}>{project.name}</option>
                 ))}
-              </datalist>
+              </Select>
             </Field>
             <Field label="Type" error={form.formState.errors.type?.message}>
               <Select {...form.register("type")}>
@@ -1967,16 +1802,16 @@ export function CalendarPage() {
                 <option value="report_due">Report Due</option>
               </Select>
             </Field>
-            <Field label="Due Date" error={form.formState.errors.due_date?.message}>
-              <Input type="datetime-local" {...form.register("due_date")} />
+            <Field label="Due date" error={form.formState.errors.due_date?.message}>
+              <Input type="datetime-local" {...bind(form.register("due_date"))} />
             </Field>
             <Field label="Owner ID" error={form.formState.errors.owner_id?.message}>
-              <Input {...form.register("owner_id")} />
+              <Input {...bind(form.register("owner_id"))} />
             </Field>
-            <Button type="submit">Schedule Event</Button>
+            <Button type="submit" loading={mutation.isPending}>Schedule event</Button>
           </form>
-        </Card>
-        <Card className="px-6 py-5">
+        </Section>
+        <Card className="min-w-0 p-4">
           <FullCalendar
             plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
             initialView="dayGridMonth"
@@ -1989,10 +1824,10 @@ export function CalendarPage() {
               color:
                 event.color ||
                 (event.status === "overdue"
-                  ? "#ef4444"
+                  ? "#c8453b"
                   : event.type === "custom"
-                    ? "#0284c7"
-                    : "#34d399"),
+                    ? "#2563eb"
+                    : "#2f8f5b"),
             }))}
           />
         </Card>
@@ -2010,42 +1845,24 @@ export function ApprovalsPage() {
       api.post(`/approvals/${id}/decision`, { approved }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["approvals"] });
+      toast.success("Decision saved");
     },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader title="Approvals" description="Decide pending reports, RCA documents, and ticket closure requests." />
-      <div className="grid gap-4">
-        {(approvals.data ?? []).map((item, index) => (
-          <motion.div
-            key={item.id}
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: index * 0.04 }}
-          >
-            <Card className="flex flex-col gap-4 px-6 py-5 md:flex-row md:items-center md:justify-between">
-              <div>
-                <p className="font-mono text-[10px] text-surface-bright">
-                  {item.entity_type} #{item.entity_id}
-                </p>
-                <p className="mt-1 text-sm text-on-surface-variant">
-                  Current status:{" "}
-                  <Badge variant={approvalVariant(item.status)} pulse={item.status === "pending"} format>
-                    {item.status}
-                  </Badge>
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={() => mutation.mutate({ id: item.id, approved: false })}>
-                  Reject
-                </Button>
-                <Button onClick={() => mutation.mutate({ id: item.id, approved: true })}>Approve</Button>
-              </div>
-            </Card>
-          </motion.div>
-        ))}
-      </div>
+      <Section title="Approval queue" meta={(approvals.data ?? []).length} flush>
+        <ApprovalsTable
+          rows={approvals.data ?? []}
+          loading={approvals.isLoading}
+          allowRevise
+          pending={mutation.isPending}
+          empty="No approval requests."
+          onDecide={(decision) => mutation.mutate(decision)}
+        />
+      </Section>
     </div>
   );
 }
@@ -2063,6 +1880,7 @@ export function AdminUsersPage() {
     role: string;
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
+  const [userQuery, setUserQuery] = useState("");
 
   const users = useQuery({
     queryKey: ["users"],
@@ -2185,227 +2003,122 @@ export function AdminUsersPage() {
   }
 
   const isSaving = createMutation.isPending || updateMutation.isPending;
+  type UserRow = NonNullable<typeof users.data>[number];
+  const needle = userQuery.trim().toLowerCase();
+  const userRows = (users.data ?? []).filter((item) =>
+    !needle || [item.name, item.employee_id, item.email, item.designation, item.role].filter(Boolean).join(" ").toLowerCase().includes(needle),
+  );
+  const userFields = [
+    { name: "name", label: "Full name", placeholder: "Full name", type: "text" },
+    { name: "employee_id", label: "Employee ID", placeholder: "EMP-001", type: "text" },
+    { name: "email", label: "Email", placeholder: "name@company.com", type: "email" },
+    { name: "phone", label: "Phone", placeholder: "+91 98765 43210", type: "tel" },
+    { name: "designation", label: "Designation", placeholder: "Support Engineer", type: "text" },
+  ] as const;
 
   return (
     <div>
       <PageHeader
         title="Users"
-        description="Admin-managed accounts for the internal support team."
-        action={
-          <Button size="sm" onClick={openCreateForm}>
-            <UserPlus className="h-3.5 w-3.5" />
-            Create user
-          </Button>
-        }
+        description="Manage accounts and access for the internal team."
+        action={<Button icon="pi pi-user-plus" onClick={openCreateForm}>Create user</Button>}
       />
 
-      <Card className="gap-0 rounded-lg border border-gray-200 bg-white shadow-sm">
-        <CardContent className="p-0">
-          <TableContainer>
-            <Table>
-              <TableHead>
-                <TableHeaderRow>
-                  <TableHeaderCell>Name</TableHeaderCell>
-                  <TableHeaderCell>Employee ID</TableHeaderCell>
-                  <TableHeaderCell>Email</TableHeaderCell>
-                  <TableHeaderCell>Phone</TableHeaderCell>
-                  <TableHeaderCell>Designation</TableHeaderCell>
-                  <TableHeaderCell>Role</TableHeaderCell>
-                  <TableHeaderCell className="text-right">Actions</TableHeaderCell>
-                </TableHeaderRow>
-              </TableHead>
-              <TableBody>
-                {(users.data ?? []).map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="font-medium text-gray-900">
-                      <div className="flex items-center gap-2.5">
-                        <UserAvatar name={item.name} userId={item.id} hasAvatar={item.has_avatar} />
-                        <span>{item.name}</span>
-                      </div>
-                    </TableCell>
-                    <TableCell mono muted={!item.employee_id}>
-                      {item.employee_id ?? "—"}
-                    </TableCell>
-                    <TableCell>{item.email}</TableCell>
-                    <TableCell muted={!item.phone}>{item.phone ?? "—"}</TableCell>
-                    <TableCell muted={!item.designation}>{item.designation ?? "—"}</TableCell>
-                    <TableCell>
-                      <Badge variant="neutral" format>{item.role}</Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <TableActions>
-                        <TableIconButton
-                          label={`Edit ${item.name}`}
-                          onClick={() => openEditForm(item)}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </TableIconButton>
-                        <TableIconButton
-                          label={`Delete ${item.name}`}
-                          variant="danger"
-                          onClick={() => setDeleteTarget({ id: item.id, name: item.name })}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </TableIconButton>
-                      </TableActions>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        </CardContent>
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 p-3">
+          <SearchInput value={userQuery} onChange={setUserQuery} placeholder="Search users" className="w-full sm:w-72" />
+          <span className="text-xs tabular-nums text-gray-500">{userRows.length} of {(users.data ?? []).length}</span>
+        </div>
+        <DataTable
+          value={userRows}
+          dataKey="id"
+          rowHover
+          loading={users.isLoading}
+          paginator={userRows.length > 20}
+          rows={20}
+          tableStyle={{ minWidth: 860 }}
+          emptyMessage={users.isLoading ? " " : <EmptyState icon="pi pi-users" text="No users found." />}
+        >
+          <Column field="name" header="Name" sortable body={(item: UserRow) => (
+            <div className="flex items-center gap-2.5 font-medium text-gray-900">
+              <UserAvatar name={item.name} userId={item.id} hasAvatar={item.has_avatar} />
+              <span>{item.name}</span>
+            </div>
+          )} />
+          <Column field="employee_id" header="Employee ID" sortable body={(item: UserRow) => <span className="font-mono text-xs">{item.employee_id ?? "—"}</span>} />
+          <Column field="email" header="Email" sortable />
+          <Column field="phone" header="Phone" body={(item: UserRow) => item.phone ?? "—"} />
+          <Column field="designation" header="Designation" sortable body={(item: UserRow) => item.designation ?? "—"} />
+          <Column field="role" header="Role" sortable body={(item: UserRow) => <Badge variant={item.role === "admin" ? "info" : "neutral"} format>{item.role}</Badge>} />
+          <Column align="right" style={{ width: 96 }} body={(item: UserRow) => (
+            <div className="flex justify-end gap-1">
+              <IconButton icon="pi pi-pencil" label={`Edit ${item.name}`} onClick={() => openEditForm(item)} />
+              <IconButton icon="pi pi-trash" label={`Delete ${item.name}`} onClick={() => setDeleteTarget({ id: item.id, name: item.name })} />
+            </div>
+          )} />
+        </DataTable>
       </Card>
 
-      <Backdrop isOpen={formOpen} onOpenChange={(open) => (open ? setFormOpen(true) : closeForm())}>
-        <Modal>
-          <div
-            className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-2rem)]"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="border-b border-primary/10 bg-primary-light px-5 py-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary shadow-sm">
-                  {editingUser ? (
-                    <Pencil className="h-5 w-5 text-white" />
-                  ) : (
-                    <UserPlus className="h-5 w-5 text-white" />
-                  )}
-                </div>
-                <DialogHeader className="gap-0.5">
-                  <DialogTitle className="text-base font-semibold text-gray-900">
-                    {editingUser ? "Edit user" : "Create user"}
-                  </DialogTitle>
-                  <DialogDescription className="text-xs text-gray-600">
-                    {editingUser
-                      ? "Update team member details. Leave password blank to keep the current password."
-                      : "Add a new team member to the platform."}
-                  </DialogDescription>
-                </DialogHeader>
-              </div>
-            </div>
-            <form
-              className="space-y-0"
-              onSubmit={form.handleSubmit(onSubmit, (errors) => {
-                const first = Object.values(errors)[0]?.message;
-                toast.error(first ? String(first) : "Please fix the highlighted fields");
-              })}
-            >
-              <DialogBody className="px-5 py-4">
-                <div className="flex flex-col gap-4">
-                  <FormField label="Name" error={form.formState.errors.name?.message} icon={User}>
-                    <Controller
-                      control={form.control}
-                      name="name"
-                      render={({ field }) => <IconInput placeholder="Full name" {...field} />}
-                    />
-                  </FormField>
-                  <FormField label="Employee ID" error={form.formState.errors.employee_id?.message} icon={IdCard}>
-                    <Controller
-                      control={form.control}
-                      name="employee_id"
-                      render={({ field }) => <IconInput placeholder="EMP-001" {...field} />}
-                    />
-                  </FormField>
-                  <FormField label="Email" error={form.formState.errors.email?.message} icon={Mail}>
-                    <Controller
-                      control={form.control}
-                      name="email"
-                      render={({ field }) => <IconInput type="email" placeholder="email@company.com" {...field} />}
-                    />
-                  </FormField>
-                  <FormField label="Phone" error={form.formState.errors.phone?.message} icon={Phone}>
-                    <Controller
-                      control={form.control}
-                      name="phone"
-                      render={({ field }) => <IconInput placeholder="+91 98765 43210" {...field} />}
-                    />
-                  </FormField>
-                  <FormField
-                    label="Designation"
-                    error={form.formState.errors.designation?.message}
-                    icon={Briefcase}
-                  >
-                    <Controller
-                      control={form.control}
-                      name="designation"
-                      render={({ field }) => <IconInput placeholder="Support Engineer" {...field} />}
-                    />
-                  </FormField>
-                  <FormField label="Role" error={form.formState.errors.role?.message} icon={Shield}>
-                    <Controller
-                      control={form.control}
-                      name="role"
-                      render={({ field }) => (
-                        <Select {...field}>
-                          <option value="admin">Admin</option>
-                          <option value="team_lead">Team Lead</option>
-                          <option value="team_member">Team Member</option>
-                        </Select>
-                      )}
-                    />
-                  </FormField>
-                  <FormField
-                    label={editingUser ? "Password (optional)" : "Password"}
-                    error={form.formState.errors.password?.message}
-                  >
-                    <Controller
-                      control={form.control}
-                      name="password"
-                      render={({ field }) => (
-                        <PasswordInput
-                          icon={Lock}
-                          placeholder={editingUser ? "Leave blank to keep current" : "Min. 8 characters"}
-                          {...field}
-                        />
-                      )}
-                    />
-                  </FormField>
-                </div>
-              </DialogBody>
-              <DialogFooter className="border-t border-gray-100 bg-gray-50 px-5 py-3">
-                <Button type="button" variant="outline" onClick={closeForm}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={isSaving}>
-                  {isSaving ? "Saving..." : editingUser ? "Save changes" : "Create user"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </div>
-        </Modal>
-      </Backdrop>
-
-      <Backdrop
-        isOpen={Boolean(deleteTarget)}
-        onOpenChange={(open) => (!open ? setDeleteTarget(null) : null)}
+      <FormDialog
+        open={formOpen}
+        title={editingUser ? "Edit user" : "Create user"}
+        onHide={closeForm}
+        footer={
+          <>
+            <Button variant="outline" onClick={closeForm}>Cancel</Button>
+            <Button type="submit" form="user-form" loading={isSaving}>{editingUser ? "Save changes" : "Create user"}</Button>
+          </>
+        }
       >
-        <Modal>
-          <div
-            className="w-full max-w-md max-sm:max-w-[calc(100%-2rem)] rounded-xl border border-base-100 bg-background-100 p-6 shadow-lg outline-none fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-            role="alertdialog"
-            aria-modal="true"
+        <form
+          id="user-form"
+          noValidate
+          className="grid gap-4 sm:grid-cols-2"
+          onSubmit={form.handleSubmit(onSubmit, (errors) => {
+            const first = Object.values(errors)[0]?.message;
+            toast.error(first ? String(first) : "Please fix the highlighted fields");
+          })}
+        >
+          {userFields.map((item) => (
+            <FormField key={item.name} label={item.label} required error={form.formState.errors[item.name]?.message}>
+              <Controller control={form.control} name={item.name} render={({ field }) => <Input type={item.type} placeholder={item.placeholder} {...field} />} />
+            </FormField>
+          ))}
+          <FormField label="Role" required error={form.formState.errors.role?.message}>
+            <Controller
+              control={form.control}
+              name="role"
+              render={({ field }) => (
+                <Select {...field}>
+                  <option value="admin">Admin</option>
+                  <option value="team_lead">Team Lead</option>
+                  <option value="team_member">Team Member</option>
+                </Select>
+              )}
+            />
+          </FormField>
+          <FormField
+            label={editingUser ? "New password" : "Password"}
+            required={!editingUser}
+            hint={editingUser ? "Leave blank to keep the current password." : "At least 8 characters."}
+            error={form.formState.errors.password?.message}
+            className="sm:col-span-2"
           >
-            <DialogHeader>
-              <DialogTitle>Delete user</DialogTitle>
-              <DialogDescription>
-                Are you sure you want to delete {deleteTarget?.name}? This action cannot be undone.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter className="pt-4">
-              <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
-              <Button
-                variant="destructive"
-                disabled={deleteMutation.isPending}
-                onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
-              >
-                {deleteMutation.isPending ? "Deleting..." : "Delete user"}
-              </Button>
-            </DialogFooter>
-          </div>
-        </Modal>
-      </Backdrop>
+            <Controller control={form.control} name="password" render={({ field }) => <PasswordInput autoComplete="new-password" {...field} />} />
+          </FormField>
+        </form>
+      </FormDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete user"
+        confirmLabel="Delete user"
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+      >
+        Delete <strong className="text-gray-900">{deleteTarget?.name}</strong>? This action cannot be undone.
+      </ConfirmDialog>
     </div>
   );
 }
@@ -2421,6 +2134,7 @@ export function AdminProjectsPage() {
   });
   const projects = useProjects();
   const [formOpen, setFormOpen] = useState(false);
+  const [projectQuery, setProjectQuery] = useState("");
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
   const [pendingDocs, setPendingDocs] = useState<PendingProjectDocument[]>([]);
@@ -2458,18 +2172,12 @@ export function AdminProjectsPage() {
     },
   });
 
-  const contacts = useFieldArray({
-    control: form.control,
-    name: "contact_persons",
-  });
-
-  const watchedLeadIds = form.watch("team_lead_ids") ?? [];
-  const watchedMemberIds = form.watch("member_ids") ?? [];
-
   const leadCandidates = (users.data ?? []).filter(
     (user) => user.role === "team_lead" || user.role === "admin",
   );
-  const memberCandidates = (users.data ?? []).filter((user) => user.role === "team_member");
+  const memberCandidates = (users.data ?? []).filter(
+    (user) => user.role === "team_member" || Boolean(editingProject?.member_ids?.includes(user.id)),
+  );
 
   function resetForm() {
     form.reset({
@@ -2717,688 +2425,140 @@ export function AdminProjectsPage() {
     createMutation.mutate(payload);
   }
 
-  function onInvalid(errors: FieldErrors<z.infer<typeof projectSchema>>) {
-    function firstMessage(err: FieldErrors<z.infer<typeof projectSchema>>): string | undefined {
-      for (const value of Object.values(err)) {
-        if (!value) continue;
-        if (typeof value === "object" && "message" in value && value.message) {
-          return String(value.message);
-        }
-        if (typeof value === "object") {
-          const nested = firstMessage(value as FieldErrors<z.infer<typeof projectSchema>>);
-          if (nested) return nested;
-        }
-      }
-      return undefined;
-    }
-
-    toast.error(firstMessage(errors) ?? "Please complete the required fields before saving.");
-  }
-
-  const statusVariant: Record<Project["status"], "success" | "warning" | "neutral" | "danger"> = {
-    active: "success",
-    on_hold: "warning",
-    completed: "neutral",
-    cancelled: "danger",
-  };
-
   const savedDocuments = editingProject?.documents ?? [];
+  const needle = projectQuery.trim().toLowerCase();
+  const projectRows = (projects.data ?? []).filter((item) =>
+    !needle || [item.project_no, item.name, item.client_name, item.customer_name].filter(Boolean).join(" ").toLowerCase().includes(needle),
+  );
 
   return (
     <div>
       <PageHeader
-        title="Projects"
-        description="Admin-managed client projects and AMC documentation."
-        action={
-          <Button size="sm" onClick={openCreateForm}>
-            <FolderKanban className="h-3.5 w-3.5" />
-            Create project
-          </Button>
-        }
+        title="Manage projects"
+        description="Administer client projects and AMC documentation."
+        action={<Button icon="pi pi-plus" onClick={openCreateForm}>Create project</Button>}
       />
 
-      <Card className="gap-0 rounded-lg border border-gray-200 bg-white shadow-sm">
-        <CardContent className="p-0">
-          <TableContainer>
-            <Table>
-              <TableHead>
-                <TableHeaderRow>
-                  <TableHeaderCell>Project No</TableHeaderCell>
-                  <TableHeaderCell>Name</TableHeaderCell>
-                  <TableHeaderCell>Client company</TableHeaderCell>
-                  <TableHeaderCell>Customer</TableHeaderCell>
-                  <TableHeaderCell>Status</TableHeaderCell>
-                  <TableHeaderCell className="text-right">Actions</TableHeaderCell>
-                </TableHeaderRow>
-              </TableHead>
-              <TableBody>
-                {(projects.data ?? []).map((item) => {
-                  const docs = item.documents ?? [];
-
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell mono>{item.project_no}</TableCell>
-                      <TableCell className="font-medium text-gray-900">{item.name}</TableCell>
-                      <TableCell>{item.client_name}</TableCell>
-                      <TableCell muted={!item.customer_name}>{item.customer_name ?? "—"}</TableCell>
-                      <TableCell>
-                        <Badge variant={statusVariant[item.status]} format>
-                          {item.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <TableActions>
-                          <button
-                            type="button"
-                            disabled={docs.length === 0}
-                            onClick={() =>
-                              setDocsModal({
-                                projectId: item.id,
-                                projectName: item.name,
-                                documents: docs,
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-primary/30 hover:bg-primary/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
-                            title={docs.length === 0 ? "No documents" : `View ${docs.length} document${docs.length === 1 ? "" : "s"}`}
-                          >
-                            <FileText className="h-3.5 w-3.5" />
-                            View docs
-                            {docs.length > 0 ? (
-                              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-600">
-                                {docs.length}
-                              </span>
-                            ) : null}
-                          </button>
-                          <TableIconButton label={`Edit ${item.name}`} onClick={() => openEditForm(item)}>
-                            <Pencil className="h-4 w-4" />
-                          </TableIconButton>
-                          <TableIconButton
-                            label={`Delete ${item.name}`}
-                            variant="danger"
-                            onClick={() => setDeleteTarget({ id: item.id, name: item.name })}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </TableIconButton>
-                        </TableActions>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        </CardContent>
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 p-3">
+          <SearchInput value={projectQuery} onChange={setProjectQuery} placeholder="Search projects" className="w-full sm:w-72" />
+          <span className="text-xs tabular-nums text-gray-500">{projectRows.length} of {(projects.data ?? []).length}</span>
+        </div>
+        <DataTable
+          value={projectRows}
+          dataKey="id"
+          rowHover
+          loading={projects.isLoading}
+          paginator={projectRows.length > 20}
+          rows={20}
+          tableStyle={{ minWidth: 860 }}
+          emptyMessage={projects.isLoading ? " " : <EmptyState icon="pi pi-folder" text="No projects found." />}
+        >
+          <Column field="project_no" header="Project no." sortable body={(item: Project) => <span className="whitespace-nowrap font-mono text-xs text-gray-500">{item.project_no}</span>} />
+          <Column field="name" header="Name" sortable body={(item: Project) => <Link to={`/projects/${item.id}`} className="font-medium text-gray-900 hover:text-[#1d4ed8]">{item.name}</Link>} />
+          <Column field="client_name" header="Client company" sortable />
+          <Column field="customer_name" header="Customer" sortable body={(item: Project) => item.customer_name ?? "—"} />
+          <Column field="status" header="Status" sortable body={(item: Project) => <Badge variant={projectStatus(item.status).tone}>{projectStatus(item.status).label}</Badge>} />
+          <Column header="Documents" body={(item: Project) => {
+            const docs = item.documents ?? [];
+            return docs.length ? (
+              <Button size="sm" variant="ghost" icon="pi pi-paperclip" onClick={() => setDocsModal({ projectId: item.id, projectName: item.name, documents: docs })}>
+                {docs.length} {docs.length === 1 ? "file" : "files"}
+              </Button>
+            ) : <span className="text-gray-400">—</span>;
+          }} />
+          <Column align="right" style={{ width: 96 }} body={(item: Project) => (
+            <div className="flex justify-end gap-1">
+              <IconButton icon="pi pi-pencil" label={`Edit ${item.name}`} onClick={() => openEditForm(item)} />
+              <IconButton icon="pi pi-trash" label={`Delete ${item.name}`} onClick={() => setDeleteTarget({ id: item.id, name: item.name })} />
+            </div>
+          )} />
+        </DataTable>
       </Card>
 
-      {formOpen ? (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <button
-            type="button"
-            aria-label="Close panel"
-            className="absolute inset-0 bg-gray-900/40 backdrop-blur-[1px]"
-            onClick={closeForm}
-          />
-          <motion.aside
-            initial={{ x: "100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "100%" }}
-            transition={{ type: "spring", stiffness: 320, damping: 34 }}
-            className="relative flex h-full w-full max-w-none flex-col bg-white shadow-2xl sm:w-1/2"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="flex items-center justify-between gap-4 border-b border-primary/10 bg-primary-light px-5 py-3.5">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary shadow-sm">
-                  {editingProject ? (
-                    <Pencil className="h-4 w-4 text-white" />
-                  ) : (
-                    <FolderKanban className="h-4 w-4 text-white" />
-                  )}
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-gray-900">
-                    {editingProject ? "Edit project" : "Create project"}
-                  </h2>
-                  <p className="text-xs text-gray-600">
-                    Client details, team, contacts, and documents
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={closeForm}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-white/70 hover:text-gray-800"
-                aria-label="Close"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form
-              className="flex min-h-0 flex-1 flex-col"
-              noValidate
-              onSubmit={form.handleSubmit(onSubmit, onInvalid)}
-            >
-              <div className="flex-1 overflow-y-auto">
-                <div className="w-full space-y-4 px-5 py-4 lg:px-8">
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  <FormField className="gap-1" label="Project No" error={form.formState.errors.project_no?.message} icon={Hash}>
-                    <Controller
-                      control={form.control}
-                      name="project_no"
-                      render={({ field }) => (
-                        <IconInput className="!rounded-md !py-1.5 !pr-3 text-sm" placeholder="PRJ-0001" {...field} />
-                      )}
-                    />
-                  </FormField>
-                  <FormField className="gap-1" label="Project name" error={form.formState.errors.name?.message} icon={FolderKanban}>
-                    <Controller
-                      control={form.control}
-                      name="name"
-                      render={({ field }) => (
-                        <IconInput className="!rounded-md !py-1.5 !pr-3 text-sm" placeholder="Support engagement" {...field} />
-                      )}
-                    />
-                  </FormField>
-                  <FormField className="gap-1" label="Client company" error={form.formState.errors.client_name?.message} icon={Building2}>
-                    <Controller
-                      control={form.control}
-                      name="client_name"
-                      render={({ field }) => (
-                        <IconInput className="!rounded-md !py-1.5 !pr-3 text-sm" placeholder="Acme Corp" {...field} />
-                      )}
-                    />
-                  </FormField>
-                  <FormField className="gap-1" label="Customer name" error={form.formState.errors.customer_name?.message} icon={User}>
-                    <Controller
-                      control={form.control}
-                      name="customer_name"
-                      render={({ field }) => (
-                        <IconInput className="!rounded-md !py-1.5 !pr-3 text-sm" placeholder="Primary customer" {...field} />
-                      )}
-                    />
-                  </FormField>
-                </div>
-
-                <FormField className="gap-1" label="GitHub" error={form.formState.errors.github_url?.message} icon={Github}>
-                  <Controller
-                    control={form.control}
-                    name="github_url"
-                    render={({ field }) => (
-                      <IconInput
-                        className="font-mono !rounded-md !py-1.5 !pr-3 text-sm"
-                        placeholder="https://github.com/org/repo or org/repo"
-                        {...field}
-                      />
-                    )}
-                  />
-                </FormField>
-
-                <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_180px]">
-                  <FormField className="gap-1" label="Details" error={form.formState.errors.details?.message}>
-                    <Controller
-                      control={form.control}
-                      name="details"
-                      render={({ field }) => (
-                        <Textarea
-                          rows={3}
-                          className="!min-h-[84px] !rounded-md !px-3 !py-2 text-sm"
-                          placeholder="Scope, notes, and delivery details"
-                          {...field}
-                        />
-                      )}
-                    />
-                  </FormField>
-                  <FormField
-                    className="gap-1"
-                    label="Company address"
-                    error={form.formState.errors.company_address?.message}
-                    icon={MapPin}
-                  >
-                    <Controller
-                      control={form.control}
-                      name="company_address"
-                      render={({ field }) => (
-                        <Textarea
-                          rows={3}
-                          className="!min-h-[84px] !rounded-md !py-2 !pr-3 text-sm"
-                          placeholder="Company address"
-                          {...field}
-                        />
-                      )}
-                    />
-                  </FormField>
-                  <FormField className="gap-1" label="Status" error={form.formState.errors.status?.message}>
-                    <Controller
-                      control={form.control}
-                      name="status"
-                      render={({ field }) => (
-                        <Select className="!rounded-md !px-3 !py-1.5 text-sm" {...field}>
-                          <option value="active">Active</option>
-                          <option value="on_hold">On hold</option>
-                          <option value="completed">Completed</option>
-                          <option value="cancelled">Cancelled</option>
-                        </Select>
-                      )}
-                    />
-                  </FormField>
-                </div>
-
-                <div className="rounded-md border border-gray-200 bg-gray-50/60 p-3">
-                  <p className="mb-2 text-sm font-semibold text-gray-900">Team assignment</p>
-
-                  <div className="grid gap-3 lg:grid-cols-2">
-                    <div className="grid gap-1">
-                      <div className="flex h-5 items-center justify-between">
-                        <p className="text-xs font-medium text-gray-700">Team leads</p>
-                        <span className="text-[11px] text-gray-400">
-                          {watchedLeadIds.length ? `${watchedLeadIds.length} selected` : "Optional"}
-                        </span>
-                      </div>
-                      <div className="max-h-44 space-y-0.5 overflow-y-auto rounded-md border border-gray-200 bg-white p-1">
-                        {leadCandidates.length === 0 ? (
-                          <p className="px-2 py-2 text-xs text-gray-400">No team leads available.</p>
-                        ) : (
-                          leadCandidates.map((user) => {
-                            const checked = watchedLeadIds.includes(user.id);
-                            return (
-                              <label
-                                key={user.id}
-                                className={`flex min-h-10 cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors ${
-                                  checked ? "bg-primary-light" : "hover:bg-gray-50"
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  className="h-3.5 w-3.5 rounded border-gray-300 text-primary focus:ring-primary"
-                                  checked={checked}
-                                  onChange={(event) => {
-                                    const next = event.target.checked
-                                      ? [...watchedLeadIds, user.id]
-                                      : watchedLeadIds.filter((id) => id !== user.id);
-                                    form.setValue("team_lead_ids", next, { shouldDirty: true });
-                                    form.setValue("team_lead_id", next[0], { shouldDirty: true });
-                                  }}
-                                />
-                                <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} />
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
-                                  <p className="truncate text-[11px] text-gray-500">
-                                    {user.designation || user.email}
-                                  </p>
-                                </div>
-                              </label>
-                            );
-                          })
-                        )}
-                      </div>
-                      {form.formState.errors.team_lead_ids?.message ? (
-                        <p className="text-[11px] text-danger">{form.formState.errors.team_lead_ids.message}</p>
-                      ) : null}
-                    </div>
-
-                    <div className="grid gap-1">
-                      <div className="flex h-5 items-center justify-between">
-                        <p className="text-xs font-medium text-gray-700">Team members</p>
-                        <span className="text-[11px] text-gray-400">{watchedMemberIds.length} selected</span>
-                      </div>
-                      <div className="max-h-44 space-y-0.5 overflow-y-auto rounded-md border border-gray-200 bg-white p-1">
-                        {memberCandidates.length === 0 ? (
-                          <p className="px-2 py-2 text-xs text-gray-400">No team members available.</p>
-                        ) : (
-                          memberCandidates.map((user) => {
-                            const checked = watchedMemberIds.includes(user.id);
-                            return (
-                              <label
-                                key={user.id}
-                                className={`flex min-h-10 cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors ${
-                                  checked ? "bg-primary-light" : "hover:bg-gray-50"
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  className="h-3.5 w-3.5 rounded border-gray-300 text-primary focus:ring-primary"
-                                  checked={checked}
-                                  onChange={(event) => {
-                                    const next = event.target.checked
-                                      ? [...watchedMemberIds, user.id]
-                                      : watchedMemberIds.filter((id) => id !== user.id);
-                                    form.setValue("member_ids", next, { shouldDirty: true });
-                                  }}
-                                />
-                                <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} />
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
-                                  <p className="truncate text-[11px] text-gray-500">
-                                    {user.designation || user.email}
-                                  </p>
-                                </div>
-                              </label>
-                            );
-                          })
-                        )}
-                      </div>
-                      {watchedLeadIds.length > 0 ? (
-                        <p className="text-[11px] text-gray-500">Team leads are included automatically.</p>
-                      ) : (
-                        <p className="text-[11px] text-transparent">.</p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
-                      <p className="text-sm font-semibold text-gray-900">Contact persons</p>
-                      <span className="text-xs text-gray-400">{contacts.fields.length}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                      onClick={() => contacts.append({ name: "", designation: "", email: "", phone: "" })}
-                    >
-                      <Plus className="h-3 w-3" />
-                      Add
-                    </button>
-                  </div>
-                  {form.formState.errors.contact_persons?.root?.message ||
-                  form.formState.errors.contact_persons?.message ? (
-                    <p className="mb-2 text-xs text-danger">
-                      {form.formState.errors.contact_persons?.root?.message ||
-                        form.formState.errors.contact_persons?.message}
-                    </p>
-                  ) : null}
-
-                  <div className="overflow-hidden rounded-md border border-gray-200">
-                    <div className="hidden grid-cols-[28px_1.1fr_1fr_1.2fr_1fr_28px] gap-2 border-b border-gray-100 bg-gray-50 px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500 sm:grid">
-                      <span>#</span>
-                      <span>Name</span>
-                      <span>Designation</span>
-                      <span>Email</span>
-                      <span>Phone</span>
-                      <span />
-                    </div>
-                    <div className="divide-y divide-gray-100 bg-white">
-                      {contacts.fields.map((field, index) => (
-                        <div
-                          key={field.id}
-                          className="grid grid-cols-1 gap-2 px-2.5 py-2 sm:grid-cols-[28px_1.1fr_1fr_1.2fr_1fr_28px] sm:items-start"
-                        >
-                          <span className="hidden pt-2 text-xs text-gray-400 sm:block">{index + 1}</span>
-                          <Controller
-                            control={form.control}
-                            name={`contact_persons.${index}.name`}
-                            render={({ field: f }) => (
-                              <div>
-                                <IconInput className="!rounded-md !px-2.5 !py-1.5 text-sm" placeholder="Name" {...f} />
-                                {form.formState.errors.contact_persons?.[index]?.name?.message ? (
-                                  <p className="mt-0.5 text-[11px] text-danger">
-                                    {form.formState.errors.contact_persons?.[index]?.name?.message}
-                                  </p>
-                                ) : null}
-                              </div>
-                            )}
-                          />
-                          <Controller
-                            control={form.control}
-                            name={`contact_persons.${index}.designation`}
-                            render={({ field: f }) => (
-                              <IconInput className="!rounded-md !px-2.5 !py-1.5 text-sm" placeholder="Designation" {...f} />
-                            )}
-                          />
-                          <Controller
-                            control={form.control}
-                            name={`contact_persons.${index}.email`}
-                            render={({ field: f }) => (
-                              <div>
-                                <IconInput
-                                  className="!rounded-md !px-2.5 !py-1.5 text-sm"
-                                  type="text"
-                                  inputMode="email"
-                                  placeholder="Email"
-                                  {...f}
-                                />
-                                {form.formState.errors.contact_persons?.[index]?.email?.message ? (
-                                  <p className="mt-0.5 text-[11px] text-danger">
-                                    {form.formState.errors.contact_persons?.[index]?.email?.message}
-                                  </p>
-                                ) : null}
-                              </div>
-                            )}
-                          />
-                          <Controller
-                            control={form.control}
-                            name={`contact_persons.${index}.phone`}
-                            render={({ field: f }) => (
-                              <IconInput className="!rounded-md !px-2.5 !py-1.5 text-sm" placeholder="Phone" {...f} />
-                            )}
-                          />
-                          {contacts.fields.length > 1 ? (
-                            <button
-                              type="button"
-                              className="inline-flex h-8 w-8 items-center justify-center justify-self-end rounded-md text-gray-400 hover:bg-danger-light hover:text-danger sm:justify-self-center"
-                              onClick={() => contacts.remove(index)}
-                              aria-label={`Remove contact ${index + 1}`}
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          ) : (
-                            <span className="hidden sm:block" />
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-2 flex items-baseline justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
-                      <p className="text-sm font-semibold text-gray-900">Documents</p>
-                      <span className="text-xs text-gray-400">
-                        {savedDocuments.length + pendingDocs.length} file
-                        {savedDocuments.length + pendingDocs.length === 1 ? "" : "s"}
-                      </span>
-                    </div>
-                  </div>
-
-                  {(savedDocuments.length > 0 || pendingDocs.length > 0) && (
-                    <div className="mb-2 overflow-hidden rounded-md border border-gray-200 bg-white">
-                      {savedDocuments.map((doc) => (
-                        <div
-                          key={doc.id}
-                          className="flex items-center gap-2 border-b border-gray-100 px-2.5 py-1.5 last:border-b-0"
-                        >
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
-                          <button
-                            type="button"
-                            onClick={() => editingProject && openDocumentPreview(editingProject.id, doc)}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <span className="block truncate text-sm font-medium text-gray-900 hover:text-primary">
-                              {doc.title || doc.filename}
-                            </span>
-                            <span className="block truncate text-[11px] text-gray-500">
-                              {documentCategoryLabel(doc.category)} · {doc.filename}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="inline-flex h-7 w-7 items-center justify-center rounded text-primary hover:bg-primary/10"
-                            aria-label={`Preview ${doc.filename}`}
-                            onClick={() => editingProject && openDocumentPreview(editingProject.id, doc)}
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            className="inline-flex h-7 w-7 items-center justify-center rounded text-red-500 hover:bg-red-50"
-                            aria-label={`Remove ${doc.filename}`}
-                            disabled={deleteDocumentMutation.isPending}
-                            onClick={() =>
-                              editingProject &&
-                              deleteDocumentMutation.mutate({
-                                projectId: editingProject.id,
-                                documentId: doc.id,
-                              })
-                            }
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                      {pendingDocs.map((doc) => (
-                        <div
-                          key={doc.localId}
-                          className="flex items-center gap-2 border-b border-dashed border-primary/20 bg-primary/[0.03] px-2.5 py-1.5 last:border-b-0"
-                        >
-                          <Upload className="h-3.5 w-3.5 shrink-0 text-primary" />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-gray-900">{doc.title}</p>
-                            <p className="truncate text-[11px] text-gray-500">
-                              Queued · {documentCategoryLabel(doc.category)} · {doc.file.name}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            className="inline-flex h-7 w-7 items-center justify-center rounded text-gray-400 hover:bg-white hover:text-gray-700"
-                            aria-label={`Remove queued ${doc.file.name}`}
-                            onClick={() =>
-                              setPendingDocs((current) =>
-                                current.filter((item) => item.localId !== doc.localId),
-                              )
-                            }
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 items-end gap-2 rounded-md border border-gray-200 bg-gray-50/60 p-2 sm:grid-cols-[140px_1fr_minmax(0,1.2fr)_auto]">
-                    <div className="grid gap-1">
-                      <label className="text-[11px] font-medium text-gray-600">Category</label>
-                      <Select
-                        className="!rounded-md !px-2.5 !py-1.5 text-sm"
-                        value={docCategory}
-                        onChange={(event) =>
-                          setDocCategory(event.target.value as ProjectDocumentCategory)
-                        }
-                      >
-                        {DOCUMENT_CATEGORIES.map((category) => (
-                          <option key={category.value} value={category.value}>
-                            {category.label}
-                          </option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div className="grid gap-1">
-                      <label className="text-[11px] font-medium text-gray-600">Title</label>
-                      <IconInput
-                        className="!rounded-md !px-2.5 !py-1.5 text-sm"
-                        placeholder={documentCategoryLabel(docCategory)}
-                        value={docTitle}
-                        onChange={(value) => setDocTitle(String(value))}
-                      />
-                    </div>
-                    <div className="grid gap-1">
-                      <label className="text-[11px] font-medium text-gray-600">File</label>
-                      <input
-                        type="file"
-                        accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
-                        className="block w-full text-xs text-gray-600 file:mr-2 file:rounded file:border-0 file:bg-primary file:px-2.5 file:py-1.5 file:text-xs file:font-medium file:text-white hover:file:bg-primary-dark"
-                        onChange={(event) => setDocFile(event.target.files?.[0] ?? null)}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={queueDocument}
-                      className="inline-flex h-[34px] items-center justify-center gap-1 rounded-md bg-primary px-3 text-xs font-medium text-white hover:bg-primary-dark"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add
-                    </button>
-                  </div>
-                </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 border-t border-gray-100 bg-gray-50 px-5 py-3">
-                <Button variant="outline" size="sm" onClick={closeForm}>
-                  Cancel
-                </Button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-white transition hover:bg-primary-dark focus:outline-none focus:ring-4 focus:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isSaving ? "Saving..." : editingProject ? "Save changes" : "Create project"}
-                </button>
-              </div>
-            </form>
-          </motion.aside>
-        </div>
-      ) : null}
-
-      <Backdrop
-        isOpen={Boolean(docsModal)}
-        onOpenChange={(open) => (!open ? setDocsModal(null) : null)}
+      <Drawer
+        open={formOpen}
+        title={editingProject ? "Edit project" : "Create project"}
+        description="Client details, team, contacts and documents."
+        onHide={closeForm}
+        onSubmit={form.handleSubmit(onSubmit, reportInvalid)}
+        footer={
+          <>
+            <Button variant="outline" onClick={closeForm}>Cancel</Button>
+            <Button type="submit" loading={isSaving}>{editingProject ? "Save changes" : "Create project"}</Button>
+          </>
+        }
       >
-        <Modal>
-          <div
-            className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]"
-            role="dialog"
-            aria-modal="true"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
-              <div className="min-w-0">
-                <h2 className="text-base font-semibold text-gray-900">Project documents</h2>
-                <p className="truncate text-xs text-gray-500">{docsModal?.projectName}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDocsModal(null)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
-                aria-label="Close documents"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="max-h-[60vh] overflow-y-auto p-3">
-              {(docsModal?.documents.length ?? 0) === 0 ? (
-                <p className="px-2 py-6 text-center text-sm text-gray-400">No documents uploaded.</p>
-              ) : (
-                <div className="space-y-1">
-                  {docsModal?.documents.map((doc) => (
-                    <button
-                      key={doc.id}
-                      type="button"
-                      onClick={() => docsModal && openDocumentPreview(docsModal.projectId, doc)}
-                      className="flex w-full items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-left transition hover:border-gray-200 hover:bg-gray-50"
-                    >
-                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-                        <FileText className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-gray-900">
-                          {doc.title || doc.filename}
-                        </span>
-                        <span className="block truncate text-xs text-gray-500">
-                          {documentCategoryLabel(doc.category)} · {doc.filename}
-                        </span>
-                      </span>
-                      <Eye className="h-4 w-4 shrink-0 text-gray-400" />
-                    </button>
-                  ))}
+        <ProjectFormFields form={form} leads={leadCandidates} members={memberCandidates} loadingPeople={users.isLoading} />
+        <FormSection title="Documents" description="Queued files are uploaded when the project is saved.">
+          {savedDocuments.length > 0 || pendingDocs.length > 0 ? (
+            <div className="rounded border border-gray-200 sm:col-span-2">
+              {savedDocuments.map((doc) => (
+                <div key={doc.id} className="ui-row">
+                  <i className="pi pi-file text-gray-400" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-gray-900">{doc.title || doc.filename}</p>
+                    <p className="truncate text-xs text-gray-500">{documentCategoryLabel(doc.category)} · {doc.filename}</p>
+                  </div>
+                  <IconButton icon="pi pi-eye" label={`Preview ${doc.filename}`} onClick={() => editingProject && openDocumentPreview(editingProject.id, doc)} />
+                  <IconButton
+                    icon="pi pi-trash"
+                    danger
+                    label={`Remove ${doc.filename}`}
+                    disabled={deleteDocumentMutation.isPending}
+                    onClick={() => editingProject && deleteDocumentMutation.mutate({ projectId: editingProject.id, documentId: doc.id })}
+                  />
                 </div>
-              )}
+              ))}
+              {pendingDocs.map((doc) => (
+                <div key={doc.localId} className="ui-row">
+                  <i className="pi pi-upload text-gray-400" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-medium text-gray-900">{doc.title}</p>
+                    <p className="truncate text-xs text-gray-500">{documentCategoryLabel(doc.category)} · {doc.file.name}</p>
+                  </div>
+                  <Badge variant="info">Queued</Badge>
+                  <IconButton icon="pi pi-times" label={`Remove queued ${doc.file.name}`} onClick={() => setPendingDocs((current) => current.filter((item) => item.localId !== doc.localId))} />
+                </div>
+              ))}
             </div>
+          ) : null}
+          <FormField label="Category">
+            <Select value={docCategory} onChange={(event) => setDocCategory(event.target.value as ProjectDocumentCategory)}>
+              {DOCUMENT_CATEGORIES.map((category) => (
+                <option key={category.value} value={category.value}>{category.label}</option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label="Title">
+            <Input placeholder={documentCategoryLabel(docCategory)} value={docTitle} onChange={setDocTitle} />
+          </FormField>
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+            <NativeInput
+              type="file"
+              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+              fileName={docFile?.name ?? null}
+              onChange={(event) => setDocFile(event.target.files?.[0] ?? null)}
+            />
+            <Button variant="outline" icon="pi pi-plus" onClick={queueDocument}>Add document</Button>
           </div>
-        </Modal>
-      </Backdrop>
+        </FormSection>
+      </Drawer>
+
+      <FormDialog open={Boolean(docsModal)} title={docsModal ? `Documents · ${docsModal.projectName}` : "Documents"} width={560} onHide={() => setDocsModal(null)}>
+        <div className="rounded border border-gray-200">
+          {docsModal?.documents.map((doc) => (
+            <button key={doc.id} type="button" className="ui-row w-full text-left" onClick={() => openDocumentPreview(docsModal.projectId, doc)}>
+              <i className="pi pi-file text-gray-400" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-medium text-gray-900">{doc.title || doc.filename}</span>
+                <span className="block truncate text-xs text-gray-500">{documentCategoryLabel(doc.category)} · {doc.filename}</span>
+              </span>
+              <i className="pi pi-eye text-gray-400" aria-hidden />
+            </button>
+          ))}
+        </div>
+      </FormDialog>
 
       <Backdrop
         isOpen={Boolean(previewDoc)}
@@ -3426,14 +2586,7 @@ export function AdminProjectsPage() {
                     Download
                   </a>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={closeDocumentPreview}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
-                  aria-label="Close preview"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <IconButton icon="pi pi-times" label="Close preview" onClick={closeDocumentPreview} />
               </div>
             </div>
             <div className="min-h-0 flex-1 bg-gray-100 p-3">
@@ -3483,37 +2636,16 @@ export function AdminProjectsPage() {
         </Modal>
       </Backdrop>
 
-      <Backdrop
-        isOpen={Boolean(deleteTarget)}
-        onOpenChange={(open) => (!open ? setDeleteTarget(null) : null)}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete project"
+        confirmLabel="Delete project"
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
       >
-        <Modal>
-          <div
-            className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-6 shadow-xl outline-none max-sm:max-w-[calc(100%-2rem)]"
-            role="alertdialog"
-            aria-modal="true"
-          >
-            <DialogHeader>
-              <DialogTitle>Delete project</DialogTitle>
-              <DialogDescription>
-                Delete <strong>{deleteTarget?.name}</strong>? This cannot be undone.
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setDeleteTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={deleteMutation.isPending}
-                onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
-              >
-                {deleteMutation.isPending ? "Deleting..." : "Delete"}
-              </Button>
-            </DialogFooter>
-          </div>
-        </Modal>
-      </Backdrop>
+        Delete <strong className="text-gray-900">{deleteTarget?.name}</strong>? This cannot be undone.
+      </ConfirmDialog>
     </div>
   );
 }

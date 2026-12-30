@@ -1,43 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  AlertCircle,
-  AlignLeft,
-  Calendar,
-  FileText,
-  Flag,
-  Layers,
-  ListTree,
-  Mail,
-  PenLine,
-  Plus,
-  Send,
-  Trash2,
-  Type,
-  X,
-} from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { Modal } from "react-aria-components";
-import { toast } from "sonner";
+import { Column } from "primereact/column";
+import { DataTable } from "primereact/datatable";
+import { SelectButton } from "primereact/selectbutton";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
-import { TicketDetailPanel, type MaintenanceTicket } from "./ticket-detail-panel";
-import { TICKET_ISSUE_TYPES, issueTypeLabelFromValue, type TicketIssueType } from "./ticket-issue-types";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableHeaderCell,
-  TableHeaderRow,
-  TableRow,
-} from "./ui/table";
-import { Backdrop } from "./tailgrids/core/overlay";
 import { api } from "../lib/api";
 import { formatDate } from "../lib/utils";
-import { cn } from "@/utils/cn";
+import { FormattedTextarea } from "./formatted-textarea";
+import { TicketDetailPanel, type MaintenanceTicket } from "./ticket-detail-panel";
+import { TICKET_ISSUE_TYPES, issueTypeLabelFromValue, type TicketIssueType } from "./ticket-issue-types";
+import { Badge } from "./ui/badge";
+import { Button, IconButton } from "./ui/button";
+import { EmptyState, Section } from "./ui/card";
+import { ConfirmDialog, Drawer } from "./ui/dialog";
+import { FormField, FormSection } from "./ui/form-field";
+import { Input, SearchInput, Select } from "./ui/input";
+import { toast } from "./ui/toast";
 
 type RaiseTicketDraft = {
   issue_type: TicketIssueType;
@@ -75,46 +54,17 @@ function ticketStatusVariant(status: MaintenanceTicket["status"]) {
   return "neutral" as const;
 }
 
-const inputClass =
-  "h-10 w-full rounded-lg border border-gray-200 bg-white pl-10 pr-3 text-sm text-gray-900 outline-none transition hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200";
-
-const textareaClass =
-  "w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 pl-10 text-sm text-gray-900 outline-none transition hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200";
-
-function FieldLabel({
-  icon: Icon,
-  tone,
-  children,
-}: {
-  icon: typeof Type;
-  tone: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-gray-700">
-      <span className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-md [&>svg]:size-3", tone)}>
-        <Icon strokeWidth={2} aria-hidden />
-      </span>
-      {children}
-    </label>
-  );
-}
-
-function SectionLabel({
-  icon: Icon,
-  children,
-}: {
-  icon: typeof Type;
-  children: ReactNode;
-}) {
-  return (
-    <p className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-      <Icon className="size-3" aria-hidden />
-      {children}
-    </p>
-  );
-}
-
+const PRIORITIES = ["P1", "P2", "P3"];
+const SOURCES = [
+  { label: "Manual", value: "manual" },
+  { label: "Email", value: "email" },
+];
+const STATUS_FILTERS = [
+  { label: "All", value: "all" },
+  { label: "Open", value: "open" },
+  { label: "Done", value: "done" },
+];
+const isDone = (ticket: MaintenanceTicket) => ticket.status === "resolved" || ticket.status === "closed";
 export function ProjectTicketsPanel({
   projectId,
   canManage = true,
@@ -127,6 +77,10 @@ export function ProjectTicketsPanel({
   const [draft, setDraft] = useState<RaiseTicketDraft>(emptyDraft);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MaintenanceTicket | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const update = <K extends keyof RaiseTicketDraft>(key: K, value: RaiseTicketDraft[K]) =>
+    setDraft((current) => ({ ...current, [key]: value }));
 
   const ticketsQuery = useQuery({
     queryKey: ["tickets", projectId],
@@ -189,409 +143,145 @@ export function ProjectTicketsPanel({
     setDraft(emptyDraft());
   }
 
+  const needle = query.trim().toLowerCase();
+  const rows = tickets.filter((ticket) => {
+    if (filter === "open" && isDone(ticket)) return false;
+    if (filter === "done" && !isDone(ticket)) return false;
+    return !needle || `${ticket.ticket_number ?? ticket.id} ${ticket.title} ${issueTypeLabelFromValue(ticket.issue_type)}`.toLowerCase().includes(needle);
+  });
+
   if (selectedTicketId) {
     return (
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <button
-            type="button"
-            onClick={() => setSelectedTicketId(null)}
-            className="text-sm font-medium text-gray-600 transition hover:text-primary"
-          >
-            ← Back to ticket list
-          </button>
-          <Link
-            to={`/tickets/${selectedTicketId}`}
-            className="text-xs font-medium text-primary hover:underline"
-          >
-            Open in full page
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button size="sm" variant="outline" icon="pi pi-arrow-left" onClick={() => setSelectedTicketId(null)}>
+            All tickets
+          </Button>
+          <Link to={`/tickets/${selectedTicketId}`} className="ui-link inline-flex items-center gap-1.5 text-[13px]">
+            Open in full page <i className="pi pi-external-link text-[11px]" aria-hidden />
           </Link>
         </div>
-        <TicketDetailPanel
-          ticketId={selectedTicketId}
-          canDelete={canManage}
-          onDeleted={() => setSelectedTicketId(null)}
-        />
+        <TicketDetailPanel ticketId={selectedTicketId} canDelete={canManage} onDeleted={() => setSelectedTicketId(null)} />
       </div>
     );
   }
 
   return (
     <>
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
-          <div>
-            <h3 className="text-sm font-semibold text-gray-900">Maintenance tickets</h3>
-            <p className="text-xs text-gray-500">
-              {canManage
-                ? "Log email complaints and track resolution for this project."
-                : "Tickets assigned to you on this project."}
-            </p>
+      <Section
+        title={canManage ? "Maintenance tickets" : "Tickets assigned to you"}
+        meta={tickets.length}
+        flush
+        className="overflow-hidden"
+        action={canManage ? <Button size="sm" icon="pi pi-plus" onClick={openCreate}>Raise ticket</Button> : null}
+      >
+        {tickets.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 p-3">
+            <SearchInput value={query} onChange={setQuery} placeholder="Search tickets" className="w-full sm:w-72" />
+            <SelectButton className="ui-segmented" value={filter} options={STATUS_FILTERS} allowEmpty={false} onChange={(e) => e.value && setFilter(e.value)} />
           </div>
+        ) : null}
+        <DataTable
+          value={rows}
+          dataKey="id"
+          rowHover
+          className="ui-table-clickable"
+          loading={ticketsQuery.isLoading}
+          paginator={rows.length > 20}
+          rows={20}
+          tableStyle={{ minWidth: 820 }}
+          onRowClick={(event) => setSelectedTicketId((event.data as MaintenanceTicket).id)}
+          emptyMessage={
+            ticketsQuery.isLoading ? " " : (
+              <EmptyState
+                icon="pi pi-ticket"
+                text={tickets.length ? "No tickets match your filters." : canManage ? "No tickets have been raised for this project." : "No tickets are assigned to you."}
+              />
+            )
+          }
+        >
+          <Column field="id" header="Ticket" sortable style={{ width: 110 }} body={(t: MaintenanceTicket) => <span className="whitespace-nowrap font-mono text-xs text-gray-500">#{t.ticket_number ?? t.id}</span>} />
+          <Column field="title" header="Issue" sortable body={(t: MaintenanceTicket) => <button type="button" className="text-left font-medium text-gray-900 hover:text-[#1d4ed8]" onClick={() => setSelectedTicketId(t.id)}>{t.title}</button>} />
+          <Column field="issue_type" header="Type" sortable body={(t: MaintenanceTicket) => <span className="text-gray-600">{issueTypeLabelFromValue(t.issue_type)}</span>} />
+          <Column field="priority" header="Priority" sortable body={(t: MaintenanceTicket) => <Badge variant={priorityVariant(t.priority)}>{t.priority}</Badge>} />
+          <Column field="status" header="Status" sortable body={(t: MaintenanceTicket) => <Badge variant={ticketStatusVariant(t.status)} format>{t.status}</Badge>} />
+          <Column field="created_at" header="Reported" sortable body={(t: MaintenanceTicket) => <span className="whitespace-nowrap text-gray-600">{formatDate(t.reported_on ?? t.created_at)}</span>} />
           {canManage ? (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-white transition hover:bg-primary/90"
-          >
-            <Plus className="size-3.5 shrink-0" strokeWidth={2.5} />
-            Raise ticket
-          </button>
+            <Column
+              align="right"
+              style={{ width: 56 }}
+              body={(t: MaintenanceTicket) => (
+                <IconButton
+                  icon="pi pi-trash"
+                  label={`Delete ticket #${t.ticket_number ?? t.id}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setDeleteTarget(t);
+                  }}
+                />
+              )}
+            />
           ) : null}
-        </div>
+        </DataTable>
+      </Section>
 
-        {ticketsQuery.isLoading ? (
-          <p className="py-12 text-center text-sm text-gray-400">Loading tickets…</p>
-        ) : tickets.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-            <p className="text-sm font-medium text-gray-700">
-              {canManage ? "No tickets yet" : "No tickets assigned to you"}
-            </p>
-            <p className="mt-1 max-w-md text-xs text-gray-400">
-              {canManage
-                ? "Raise a ticket when a user reports an issue by email or when you spot a maintenance problem."
-                : "When a ticket is assigned to you it will show up here."}
-            </p>
-            {canManage ? (
-            <button
-              type="button"
-              onClick={openCreate}
-              className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-white transition hover:bg-primary/90"
-            >
-              <Plus className="size-3.5 shrink-0" strokeWidth={2.5} />
-              Raise first ticket
-            </button>
-            ) : null}
-          </div>
-        ) : (
-          <TableContainer>
-            <Table className="!min-w-full table-fixed">
-              <TableHead>
-                <TableHeaderRow>
-                  <TableHeaderCell className="w-[7%]">Ticket #</TableHeaderCell>
-                  <TableHeaderCell className="w-[22%]">Issue</TableHeaderCell>
-                  <TableHeaderCell className="w-[22%]">Type</TableHeaderCell>
-                  <TableHeaderCell className="w-[10%]">Priority</TableHeaderCell>
-                  <TableHeaderCell className="w-[12%]">Status</TableHeaderCell>
-                  <TableHeaderCell className="w-[17%]">Reported</TableHeaderCell>
-                  <TableHeaderCell className="w-[14%] !text-right">Actions</TableHeaderCell>
-                </TableHeaderRow>
-              </TableHead>
-              <TableBody>
-                {tickets.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell mono className="whitespace-nowrap">
-                      #{item.ticket_number ?? item.id}
-                    </TableCell>
-                    <TableCell>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTicketId(item.id)}
-                        className="max-w-full truncate text-left font-medium text-gray-900 hover:text-primary"
-                      >
-                        {item.title}
-                      </button>
-                    </TableCell>
-                    <TableCell muted>
-                      <span className="line-clamp-2">
-                        {issueTypeLabelFromValue(item.issue_type)}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={ticketStatusVariant(item.status)} format>
-                        {item.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell muted className="whitespace-nowrap">
-                      {formatDate(item.reported_on ?? item.created_at)}
-                    </TableCell>
-                    <TableCell className="!text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTicketId(item.id)}
-                          className="inline-flex h-8 items-center rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700 transition hover:bg-gray-50 hover:text-primary"
-                        >
-                          Open
-                        </button>
-                        {canManage ? (
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(item)}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                            aria-label={`Delete ticket #${item.ticket_number ?? item.id}`}
-                            title="Delete ticket"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        )}
-      </div>
-
-      <Backdrop
-        isOpen={createOpen}
-        isDismissable={false}
-        onOpenChange={(open) => {
-          if (!open) closeCreate();
+      <Drawer
+        open={createOpen}
+        title="New maintenance ticket"
+        description="A unique 4-digit ticket number is assigned on submit."
+        onHide={closeCreate}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSubmit) createMutation.mutate();
         }}
+        footer={
+          <>
+            <Button variant="outline" onClick={closeCreate}>Cancel</Button>
+            <Button type="submit" disabled={!canSubmit} loading={createMutation.isPending}>Raise ticket</Button>
+          </>
+        }
       >
-        <Modal>
-          <div className="fixed left-1/2 top-1/2 flex h-[85vh] max-h-[90vh] w-full max-w-none -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]">
-            <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
-              <div className="flex items-start gap-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <AlertCircle className="size-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-gray-900">
-                    New maintenance ticket
-                  </h2>
-                  <p className="text-xs text-gray-500">
-                    Capture the issue from email or manual observation. A unique 4-digit ticket
-                    number is assigned on submit.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={closeCreate}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
-                aria-label="Close"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
+        <FormSection title="Issue">
+          <FormField label="Title" required className="sm:col-span-2">
+            <Input value={draft.title} onChange={(v) => update("title", v)} placeholder="e.g. RFID endpoint mismatch" autoFocus />
+          </FormField>
+          <FormField label="Issue type" className="sm:col-span-2">
+            <Select value={draft.issue_type} onChange={(e) => update("issue_type", e.target.value as TicketIssueType)}>
+              {TICKET_ISSUE_TYPES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </Select>
+          </FormField>
+          <FormField label="Priority">
+            <SelectButton className="ui-segmented ui-segmented-block" value={draft.priority} options={PRIORITIES} allowEmpty={false} onChange={(e) => e.value && update("priority", e.value)} />
+          </FormField>
+          <FormField label="Source">
+            <SelectButton className="ui-segmented ui-segmented-block" value={draft.source} options={SOURCES} allowEmpty={false} onChange={(e) => e.value && update("source", e.value)} />
+          </FormField>
+          <FormField label="Reported on" hint="Leave blank to use the current time." className="sm:col-span-2">
+            <Input type="datetime-local" value={draft.reported_on} onChange={(v) => update("reported_on", v)} />
+          </FormField>
+        </FormSection>
+        <FormSection title="Details">
+          <FormField label="Description" required className="sm:col-span-2">
+            <FormattedTextarea rows={6} emoji={false} value={draft.description} onChange={(v) => update("description", v)} placeholder="What happened? Include user impact, error messages and when it started." />
+          </FormField>
+          <FormField label="Additional details" className="sm:col-span-2">
+            <FormattedTextarea rows={4} compact emoji={false} value={draft.details} onChange={(v) => update("details", v)} placeholder="Environment, URLs, endpoints, steps to reproduce" />
+          </FormField>
+        </FormSection>
+      </Drawer>
 
-            <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(220px,28%)_1fr]">
-              <aside className="flex min-h-0 flex-col border-b border-gray-100 bg-slate-50/40 lg:border-b-0 lg:border-r">
-                <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                  <SectionLabel icon={Layers}>Issue type</SectionLabel>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {TICKET_ISSUE_TYPES.map((option) => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() =>
-                          setDraft((current) => ({ ...current, issue_type: option.value }))
-                        }
-                        className={cn(
-                          "rounded-lg border px-2.5 py-2 text-left text-xs font-medium transition",
-                          draft.issue_type === option.value
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-white",
-                        )}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="shrink-0 space-y-4 border-t border-gray-100 p-4">
-                  <div>
-                    <SectionLabel icon={Flag}>Priority</SectionLabel>
-                    <div className="flex gap-2">
-                      {(["P1", "P2", "P3"] as const).map((level) => (
-                        <button
-                          key={level}
-                          type="button"
-                          onClick={() => setDraft((current) => ({ ...current, priority: level }))}
-                          className={cn(
-                            "flex-1 rounded-lg border py-2 text-center text-sm font-semibold transition",
-                            draft.priority === level
-                              ? level === "P1"
-                                ? "border-rose-300 bg-rose-50 text-rose-700"
-                                : level === "P2"
-                                  ? "border-amber-300 bg-amber-50 text-amber-700"
-                                  : "border-sky-300 bg-sky-50 text-sky-700"
-                              : "border-gray-200 bg-white text-gray-500 hover:bg-gray-50",
-                          )}
-                        >
-                          {level}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <SectionLabel icon={ListTree}>Source</SectionLabel>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setDraft((current) => ({ ...current, source: "manual" }))}
-                        className={cn(
-                          "flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-medium transition",
-                          draft.source === "manual"
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50",
-                        )}
-                      >
-                        <PenLine className="size-3.5" />
-                        Manual
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDraft((current) => ({ ...current, source: "email" }))}
-                        className={cn(
-                          "flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-medium transition",
-                          draft.source === "email"
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50",
-                        )}
-                      >
-                        <Mail className="size-3.5" />
-                        Email
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <SectionLabel icon={Calendar}>Reported on</SectionLabel>
-                    <div className="relative">
-                      <Calendar className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
-                      <input
-                        type="datetime-local"
-                        value={draft.reported_on}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, reported_on: event.target.value }))
-                        }
-                        className={inputClass}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </aside>
-
-              <div className="flex min-h-0 flex-col gap-4 p-5">
-                <div className="shrink-0">
-                  <FieldLabel icon={Type} tone="bg-sky-50 text-sky-600">
-                    Issue
-                  </FieldLabel>
-                  <div className="relative">
-                    <Type className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="text"
-                      value={draft.title}
-                      onChange={(event) =>
-                        setDraft((current) => ({ ...current, title: event.target.value }))
-                      }
-                      placeholder="Short issue title — e.g. RFID endpoint mismatch"
-                      className={inputClass}
-                      autoFocus
-                    />
-                  </div>
-                </div>
-
-                <div className="flex min-h-0 flex-[1.2] flex-col">
-                  <FieldLabel icon={AlignLeft} tone="bg-violet-50 text-violet-600">
-                    Description
-                  </FieldLabel>
-                  <div className="relative min-h-0 flex-1">
-                    <AlignLeft className="pointer-events-none absolute left-3 top-3 size-4 text-gray-400" />
-                    <textarea
-                      value={draft.description}
-                      onChange={(event) =>
-                        setDraft((current) => ({ ...current, description: event.target.value }))
-                      }
-                      placeholder="What happened? Include user impact, error messages, and when it started."
-                      className={cn(textareaClass, "h-full min-h-0 resize-none")}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <FieldLabel icon={FileText} tone="bg-amber-50 text-amber-600">
-                    Additional details
-                  </FieldLabel>
-                  <div className="relative min-h-0 flex-1">
-                    <FileText className="pointer-events-none absolute left-3 top-3 size-4 text-gray-400" />
-                    <textarea
-                      value={draft.details}
-                      onChange={(event) =>
-                        setDraft((current) => ({ ...current, details: event.target.value }))
-                      }
-                      placeholder="Environment, URLs, endpoints, screenshot references, steps to reproduce…"
-                      className={cn(textareaClass, "h-full min-h-0 resize-none")}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 bg-white px-5 py-3">
-              <button
-                type="button"
-                onClick={closeCreate}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
-              >
-                <X className="size-3.5" />
-                Discard
-              </button>
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={() => createMutation.mutate()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
-              >
-                <Send className="size-3.5" />
-                {createMutation.isPending ? "Raising ticket…" : "Raise ticket"}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      </Backdrop>
-
-      <Backdrop
-        isOpen={Boolean(deleteTarget)}
-        onOpenChange={(open) => {
-          if (!open && !deleteMutation.isPending) setDeleteTarget(null);
-        }}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete ticket"
+        confirmLabel="Delete ticket"
+        pending={deleteMutation.isPending}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
       >
-        <Modal>
-          <div
-            className="fixed left-1/2 top-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none"
-            role="alertdialog"
-            aria-modal="true"
-          >
-            <h3 className="text-base font-semibold text-gray-900">Delete ticket?</h3>
-            <p className="mt-2 text-sm text-gray-600">
-              Delete{" "}
-              <strong>
-                #{deleteTarget?.ticket_number ?? deleteTarget?.id} · {deleteTarget?.title}
-              </strong>
-              ? This removes the ticket, comments, and attachments. This cannot be undone.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleteMutation.isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={deleteMutation.isPending}
-                onClick={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
-              >
-                {deleteMutation.isPending ? "Deleting…" : "Delete ticket"}
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      </Backdrop>
+        Delete <strong className="text-gray-900">#{deleteTarget?.ticket_number ?? deleteTarget?.id} · {deleteTarget?.title}</strong>? The ticket, its comments and attachments will be permanently removed.
+      </ConfirmDialog>
     </>
   );
 }

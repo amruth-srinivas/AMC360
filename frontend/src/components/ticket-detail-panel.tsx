@@ -1,31 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Calendar,
-  ChevronDown,
-  Clock,
-  Download,
-  FileText,
-  Hash,
-  History,
-  MessageSquare,
-  Paperclip,
-  Save,
-  StickyNote,
-  Trash2,
-  Upload,
-} from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { Column } from "primereact/column";
+import { DataTable } from "primereact/datatable";
+import { Message } from "primereact/message";
+import { Skeleton } from "primereact/skeleton";
+import { TabMenu } from "primereact/tabmenu";
+import { Timeline } from "primereact/timeline";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { api } from "../lib/api";
+import { stripFormatting } from "../lib/rich-text";
+import { cn, formatLabel } from "../lib/utils";
+import { useAuth } from "../store/use-auth";
 import { ChatAttachmentPreview, isInlineAttachmentPreview } from "./chat-attachment-preview";
 import { ConversationReplyBox } from "./conversation-reply-box";
 import { FormatChatMessage } from "./format-chat-message";
 import { FormattedTextarea } from "./formatted-textarea";
 import { issueTypeLabelFromValue, type TicketIssueType } from "./ticket-issue-types";
+import { UserAvatar } from "./ui/avatar";
+import { Badge, type BadgeVariant } from "./ui/badge";
 import { Button } from "./ui/button";
-import { api } from "../lib/api";
-import { useAuth } from "../store/use-auth";
-import { cn } from "@/utils/cn";
+import { Card, EmptyState } from "./ui/card";
+import { NativeInput } from "./ui/controls";
+import { ConfirmDialog } from "./ui/dialog";
+import { FormField } from "./ui/form-field";
+import { Select, Textarea } from "./ui/input";
+import { toast } from "./ui/toast";
 
 export type MaintenanceTicket = {
   id: number;
@@ -85,10 +84,6 @@ const STATUS_OPTIONS = [
   { value: "closed", label: "Closed" },
 ] as const;
 
-function formatLabel(value: string) {
-  return value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 function formatDateTime(value?: string | null) {
   if (!value) return "—";
   return new Date(value).toLocaleString(undefined, {
@@ -100,61 +95,14 @@ function formatDateTime(value?: string | null) {
   });
 }
 
-function issueTypeLabel(value?: string | null) {
-  return issueTypeLabelFromValue(value);
-}
-
-function priorityStyles(priority: MaintenanceTicket["priority"]) {
-  if (priority === "P1") return "bg-rose-50 text-rose-700 ring-rose-200/60";
-  if (priority === "P2") return "bg-amber-50 text-amber-700 ring-amber-200/60";
-  return "bg-sky-50 text-sky-700 ring-sky-200/60";
-}
-
-function statusStyles(status: MaintenanceTicket["status"]) {
-  if (status === "open") return "bg-emerald-50 text-emerald-700";
-  if (status === "in_progress") return "bg-sky-50 text-sky-700";
-  if (status === "in_review") return "bg-violet-50 text-violet-700";
-  if (status === "resolved") return "bg-teal-50 text-teal-700";
-  return "bg-slate-100 text-slate-600";
-}
-
-function historyActionLabel(action: string) {
-  return formatLabel(action);
-}
-
-function initialsFromName(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
-function UserAvatar({
-  name,
-  tone = "indigo",
-  size = "md",
-}: {
-  name: string;
-  tone?: "indigo" | "sky" | "amber";
-  size?: "sm" | "md";
-}) {
-  const tones = {
-    indigo: "from-indigo-100 to-violet-100 text-indigo-700",
-    sky: "from-sky-100 to-cyan-100 text-sky-700",
-    amber: "from-amber-100 to-orange-100 text-amber-800",
-  };
-  return (
-    <div
-      className={cn(
-        "flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br font-bold ring-2 ring-white shadow-sm",
-        size === "sm" ? "size-7 text-[10px]" : "size-10 text-xs",
-        tones[tone],
-      )}
-    >
-      {initialsFromName(name)}
-    </div>
-  );
-}
+const PRIORITY_TONE: Record<MaintenanceTicket["priority"], BadgeVariant> = { P1: "danger", P2: "warning", P3: "neutral" };
+const STATUS_TONE: Record<MaintenanceTicket["status"], BadgeVariant> = {
+  open: "danger",
+  in_progress: "info",
+  in_review: "warning",
+  resolved: "success",
+  closed: "neutral",
+};
 
 function ChatBubble({
   isMine,
@@ -171,46 +119,33 @@ function ChatBubble({
   variant?: "default" | "report" | "internal";
   media?: boolean;
 }) {
-  const tone = variant === "report" ? "amber" : isMine ? "sky" : "indigo";
-
   return (
-    <div className={cn("flex items-end gap-1.5", isMine ? "flex-row-reverse" : "flex-row")}>
-      <UserAvatar name={name} tone={tone} size="sm" />
+    <div className="flex gap-3">
+      {variant === "report" ? (
+        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0f1c2e] text-white">
+          <i className="pi pi-ticket text-xs" aria-hidden />
+        </span>
+      ) : (
+        <UserAvatar name={name} size="md" />
+      )}
       <div
         className={cn(
-          media ? "max-w-[min(92%,22rem)]" : "max-w-[min(82%,18rem)]",
-          isMine ? "text-right" : "text-left",
+          "min-w-0 flex-1 overflow-hidden rounded border",
+          variant === "internal" ? "border-[#f1e0b8] bg-[#fffbf2]" : "border-gray-200 bg-white",
         )}
       >
-        <div
-          className={cn(
-            "mb-0.5 flex items-center gap-1.5",
-            isMine ? "justify-end" : "justify-start",
-          )}
-        >
-          <span className="text-[11px] font-semibold text-gray-800">{name}</span>
-          <span className="text-[10px] text-gray-400">{time}</span>
+        <div className={cn("flex flex-wrap items-center gap-2 border-b px-3 py-2 text-[13px]", variant === "internal" ? "border-[#f1e0b8] bg-[#fdf6e7]" : "border-gray-200 bg-[var(--ui-subtle)]")}>
+          <span className="font-semibold text-gray-900">{name}</span>
+          {isMine ? <span className="text-xs text-gray-500">(you)</span> : null}
+          <span className="text-xs text-gray-500">{time}</span>
+          {variant === "internal" ? (
+            <span className="ml-auto inline-flex items-center gap-1.5 text-xs font-medium text-[#8a5a00]">
+              <i className="pi pi-lock text-[11px]" aria-hidden />
+              Internal note
+            </span>
+          ) : null}
         </div>
-        <div
-          className={cn(
-            media
-              ? "overflow-hidden rounded-xl border border-sky-100 bg-white p-1 shadow-sm shadow-sky-50"
-              : "whitespace-pre-wrap px-3 py-1.5 text-sm leading-snug shadow-sm",
-            !media &&
-              (variant === "internal"
-                ? cn(
-                    "rounded-2xl border border-violet-200 bg-violet-50 text-violet-900",
-                    isMine ? "rounded-br-sm" : "rounded-bl-sm",
-                  )
-                : variant === "report"
-                  ? "rounded-2xl rounded-bl-sm border border-amber-200 bg-amber-50 text-amber-950 shadow-amber-50"
-                  : isMine
-                    ? "rounded-2xl rounded-br-sm border border-sky-200 bg-sky-100/80 text-gray-800 shadow-sky-50"
-                    : "rounded-2xl rounded-bl-sm border border-slate-200 bg-white text-gray-700"),
-          )}
-        >
-          {children}
-        </div>
+        <div className={cn("p-3 text-[13px] text-gray-800", media && "max-w-md")}>{children}</div>
       </div>
     </div>
   );
@@ -229,7 +164,6 @@ export function TicketDetailPanel({
 }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [tab, setTab] = useState<TabKey>("conversation");
   const [comment, setComment] = useState("");
   const [conversationPosting, setConversationPosting] = useState(false);
@@ -389,245 +323,123 @@ export function TicketDetailPanel({
   });
 
   if (ticketQuery.isLoading) {
-    return (
-      <div className="flex items-center justify-center rounded-xl border border-gray-200 bg-white py-20">
-        <p className="text-sm text-gray-400">Loading ticket workspace…</p>
-      </div>
-    );
+    return <Skeleton height="420px" />;
   }
 
   if (!ticket) {
     return (
-      <div className="flex items-center justify-center rounded-xl border border-gray-200 bg-white py-20">
-        <p className="text-sm text-gray-400">Ticket not found.</p>
-      </div>
+      <Card>
+        <EmptyState icon="pi pi-ticket" text="Ticket not found." />
+      </Card>
     );
   }
 
-  const tabs: Array<{ key: TabKey; label: string; icon: typeof MessageSquare; count?: number }> = [
-    { key: "conversation", label: "Conversation", icon: MessageSquare, count: commentsQuery.data?.length },
-    { key: "resolution", label: "Resolution", icon: FileText },
-    {
-      key: "attachments",
-      label: "Attachments",
-      icon: Paperclip,
-      count: attachmentsQuery.data?.length,
-    },
-    { key: "history", label: "History", icon: History, count: historyQuery.data?.length },
+  const tabs: Array<{ key: TabKey; label: string; count?: number }> = [
+    { key: "conversation", label: "Conversation", count: commentsQuery.data?.length },
+    { key: "resolution", label: "Resolution" },
+    { key: "attachments", label: "Attachments", count: attachmentsQuery.data?.length },
+    { key: "history", label: "History", count: historyQuery.data?.length },
+  ];
+
+  const downloadReport = () =>
+    api
+      .getBlob(`/tickets/${ticketId}/issue-report`)
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `ticket-${ticket.ticket_number ?? ticket.id}-report.txt`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+      })
+      .catch((error: Error) => toast.error(error.message));
+
+  const facts: Array<[string, ReactNode]> = [
+    ["Ticket ID", <span className="font-mono">#{ticket.ticket_number ?? ticket.id}</span>],
+    ["Priority", <Badge variant={PRIORITY_TONE[ticket.priority]}>{ticket.priority}</Badge>],
+    ["Issue type", issueTypeLabelFromValue(ticket.issue_type)],
+    ["Source", formatLabel(ticket.source)],
+    ["Reported on", formatDateTime(ticket.reported_on ?? ticket.created_at)],
+    ["Opened", formatDateTime(ticket.created_at)],
+    ...(ticket.resolved_at ? ([["Resolved", formatDateTime(ticket.resolved_at)]] as Array<[string, ReactNode]>) : []),
+    ...(ticket.closed_at ? ([["Closed", formatDateTime(ticket.closed_at)]] as Array<[string, ReactNode]>) : []),
   ];
 
   return (
-    <div className="overflow-hidden rounded-xl border border-sky-100 bg-white shadow-sm ring-1 ring-sky-50">
-      {/* Ticket version bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-100 bg-sky-50 px-5 py-3">
-        <span className="inline-flex items-center gap-1.5 rounded-md bg-sky-100 px-2 py-1 text-[11px] font-bold uppercase tracking-[0.14em] text-sky-700">
-          <Hash className="size-3" />
-          Ticket #{ticket.ticket_number ?? ticket.id}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex h-9 items-center rounded-lg bg-white/90 px-2.5 text-[11px] font-semibold text-slate-500 ring-1 ring-sky-100">
-            V1
-          </span>
-          <div className="relative">
-            <select
-              value={ticket.status}
-              disabled={statusMutation.isPending}
-              onChange={(event) =>
-                statusMutation.mutate(event.target.value as MaintenanceTicket["status"])
-              }
-              className={cn(
-                "h-9 min-w-[9.5rem] appearance-none rounded-lg border border-sky-100 bg-white pl-3 pr-8 text-sm font-medium leading-normal text-gray-800 outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200 disabled:opacity-60",
-                statusStyles(ticket.status),
-              )}
-            >
-              {STATUS_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-gray-500"
-              aria-hidden
-            />
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+        <div className="min-w-0">
+          <div className="mb-1.5 flex items-center gap-2">
+            <span className="font-mono text-xs text-gray-500">#{ticket.ticket_number ?? ticket.id}</span>
+            <Badge variant={STATUS_TONE[ticket.status]} format>{ticket.status}</Badge>
           </div>
+          <h2 className="text-lg font-semibold tracking-tight text-gray-900">{ticket.title}</h2>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           {canDownloadReport ? (
-            <button
-              type="button"
-              onClick={() =>
-                void api
-                  .getBlob(`/tickets/${ticketId}/issue-report`)
-                  .then((blob) => {
-                    const url = URL.createObjectURL(blob);
-                    const anchor = document.createElement("a");
-                    anchor.href = url;
-                    anchor.download = `ticket-${ticket.ticket_number ?? ticket.id}-report.txt`;
-                    anchor.click();
-                    URL.revokeObjectURL(url);
-                  })
-                  .catch((error: Error) => toast.error(error.message))
-              }
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-100 bg-white px-3 text-xs font-medium text-gray-700 transition hover:bg-sky-50"
-            >
-              <Download className="size-3.5 text-sky-600" />
+            <Button variant="outline" icon="pi pi-download" onClick={() => void downloadReport()}>
               Issue report
-            </button>
+            </Button>
           ) : null}
           {canDelete ? (
-            confirmDelete ? (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  disabled={deleteMutation.isPending}
-                  className="inline-flex h-9 items-center rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={deleteMutation.isPending}
-                  onClick={() => deleteMutation.mutate()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
-                >
-                  <Trash2 className="size-3.5" />
-                  {deleteMutation.isPending ? "Deleting…" : "Delete"}
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 transition hover:bg-rose-50"
-              >
-                <Trash2 className="size-3.5" />
-                Delete
-              </button>
-            )
+            <Button variant="ghost" icon="pi pi-trash" className="text-rose-600" onClick={() => setConfirmDelete(true)}>
+              Delete
+            </Button>
           ) : null}
         </div>
       </div>
 
-      {/* Title + meta */}
-      <div className="border-b border-sky-100 bg-white px-5 py-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-xl font-semibold tracking-tight text-gray-900">{ticket.title}</h2>
-            <p className="mt-1 inline-flex items-center gap-1.5 text-sm text-sky-700/80">
-              <span className="inline-flex size-5 items-center justify-center rounded-md bg-sky-100 text-sky-600">
-                <FileText className="size-3" />
-              </span>
-              {issueTypeLabel(ticket.issue_type)}
-            </p>
+      <div className="flex min-h-[420px] flex-col lg:flex-row-reverse">
+        <aside className="w-full shrink-0 space-y-5 border-b border-gray-200 bg-[var(--ui-subtle)] p-5 lg:w-[300px] lg:border-b-0 lg:border-l">
+          <div className="space-y-3">
+            <FormField label="Status">
+              <Select
+                value={ticket.status}
+                disabled={statusMutation.isPending}
+                onChange={(event) => statusMutation.mutate(event.target.value as MaintenanceTicket["status"])}
+              >
+                {STATUS_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </Select>
+            </FormField>
+            <FormField label="Status note" hint="Optional. Saved with the next status change.">
+              <Textarea rows={3} value={statusComment} onChange={setStatusComment} placeholder="Reason for the change" />
+            </FormField>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span
-              className={cn(
-                "inline-flex h-8 items-center rounded-full px-2.5 text-xs font-bold ring-1",
-                priorityStyles(ticket.priority),
-              )}
-            >
-              {ticket.priority}
-            </span>
-            <span className="inline-flex h-8 items-center rounded-full bg-slate-100 px-2.5 text-xs font-medium text-slate-600 ring-1 ring-slate-200/80">
-              {formatLabel(ticket.source)}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 25 / 75 — details+status | tabs */}
-      <div className="flex min-h-[420px] flex-col lg:flex-row">
-        <aside className="w-full shrink-0 border-b border-sky-100 bg-slate-50 p-4 lg:w-[25%] lg:border-b-0 lg:border-r lg:border-sky-100">
-          <p className="mb-3 text-[10px] font-bold uppercase tracking-wider text-sky-700/70">
-            Details
-          </p>
-          <div className="space-y-2.5">
-            <div className="rounded-xl border border-sky-100 bg-white/90 px-3 py-2.5 shadow-sm shadow-sky-50">
-              <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-600/70">
-                <Calendar className="size-3" />
-                Reported on
-              </p>
-              <p className="mt-1 text-sm font-medium text-gray-800">
-                {formatDateTime(ticket.reported_on ?? ticket.created_at)}
-              </p>
-            </div>
-            <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 px-3 py-2.5 shadow-sm shadow-emerald-50/50">
-              <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-700/70">
-                <Clock className="size-3" />
-                Opened
-              </p>
-              <p className="mt-1 text-sm font-medium text-gray-800">
-                {formatDateTime(ticket.created_at)}
-              </p>
-            </div>
-            <div className="rounded-xl border border-violet-100 bg-violet-50/40 px-3 py-2.5 shadow-sm shadow-violet-50/50">
-              <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-violet-700/70">
-                <Hash className="size-3" />
-                Ticket ID
-              </p>
-              <p className="mt-1 font-mono text-sm font-medium text-gray-800">
-                {ticket.ticket_number ?? ticket.id}
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-5 rounded-xl border border-amber-100 bg-amber-50/50 p-3">
-            <p className="mb-2 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-800/70">
-              <StickyNote className="size-3" />
-              Status change
-            </p>
-            <textarea
-              rows={4}
-              value={statusComment}
-              onChange={(event) => setStatusComment(event.target.value)}
-              placeholder="Add a note when changing status (optional)…"
-              className="w-full resize-y rounded-lg border border-amber-100 bg-white px-3 py-2.5 text-sm text-gray-800 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
-            />
-            <p className="mt-1.5 text-[11px] text-amber-800/50">
-              Used when you update status from the header dropdown.
-            </p>
+          <div className="border-t border-gray-200 pt-4">
+            <p className="ui-overline mb-3">Details</p>
+            <dl className="space-y-2.5 text-[13px]">
+              {facts.map(([label, value]) => (
+                <div key={label} className="grid grid-cols-[96px_minmax(0,1fr)] gap-2">
+                  <dt className="text-gray-500">{label}</dt>
+                  <dd className="font-medium text-gray-900">{value}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col lg:w-[75%]">
-          <div className="border-b border-sky-100 bg-white px-4">
-            <div className="flex flex-wrap gap-1">
-              {tabs.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => setTab(item.key)}
-                  className={cn(
-                    "relative inline-flex items-center gap-2 rounded-t-lg px-3 py-2.5 text-sm font-medium transition",
-                    tab === item.key
-                      ? "bg-sky-50 text-primary"
-                      : "text-gray-500 hover:bg-slate-50 hover:text-gray-800",
-                  )}
-                >
-                  <item.icon className="size-4" />
-                  {item.label}
-                  {item.count != null && item.count > 0 ? (
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
-                        tab === item.key
-                          ? "bg-sky-100 text-sky-700"
-                          : "bg-gray-100 text-gray-600",
-                      )}
-                    >
-                      {item.count}
-                    </span>
-                  ) : null}
-                  {tab === item.key ? (
-                    <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-primary" />
-                  ) : null}
-                </button>
-              ))}
-            </div>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="overflow-x-auto border-b border-gray-200 px-2">
+            <TabMenu
+              model={tabs.map((item) => ({
+                label: item.label,
+                template: (_item, options) => (
+                  <a className={options.className} onClick={options.onClick} role="tab" aria-selected={tab === item.key}>
+                    <span className="whitespace-nowrap">{item.label}</span>
+                    {item.count ? <span className="ui-count">{item.count}</span> : null}
+                  </a>
+                ),
+              }))}
+              activeIndex={tabs.findIndex((item) => item.key === tab)}
+              onTabChange={(event) => setTab(tabs[event.index].key)}
+            />
           </div>
 
-          <div className="min-h-[360px] flex-1 bg-sky-50/70 p-4">
+          <div className="min-h-[360px] flex-1 p-5">
         {tab === "conversation" ? (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <ChatBubble
               isMine={false}
               name="Original report"
@@ -636,9 +448,9 @@ export function TicketDetailPanel({
             >
               <FormatChatMessage text={ticket.description} />
               {ticket.details ? (
-                <p className="mt-1 border-t border-amber-200/60 pt-1 text-amber-900/80">
+                <div className="mt-2 border-t border-gray-200 pt-2">
                   <FormatChatMessage text={ticket.details} />
-                </p>
+                </div>
               ) : null}
             </ChatBubble>
 
@@ -712,167 +524,94 @@ export function TicketDetailPanel({
         ) : null}
 
         {tab === "resolution" ? (
-          <div className="space-y-4">
-            {isClosed ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                This ticket is closed. Resolution fields are read-only and cannot be saved.
-              </div>
-            ) : null}
+          <div className="space-y-5">
+            {isClosed ? <Message severity="warn" className="w-full" text="This ticket is closed. Resolution fields are read-only." /> : null}
             {[
-              { key: "resolution_summary" as const, label: "Summary", rows: 4 },
-              { key: "resolution_root_cause" as const, label: "Root cause", rows: 5 },
-              { key: "resolution_steps" as const, label: "Steps taken", rows: 5 },
+              { key: "resolution_summary" as const, label: "Summary", rows: 3 },
+              { key: "resolution_root_cause" as const, label: "Root cause", rows: 4 },
+              { key: "resolution_steps" as const, label: "Steps taken", rows: 4 },
             ].map((field) => (
-              <div
-                key={field.key}
-                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm"
-              >
-                <label className="mb-2 block text-sm font-semibold text-gray-900">
-                  {field.label}
-                </label>
+              <FormField key={field.key} label={field.label}>
                 <FormattedTextarea
+                  compact
+                  emoji={false}
                   rows={field.rows}
                   disabled={isClosed}
                   value={resolution[field.key]}
-                  onChange={(next) =>
-                    setResolution((current) => ({
-                      ...current,
-                      [field.key]: next,
-                    }))
-                  }
-                  placeholder={`Enter ${field.label.toLowerCase()}…`}
+                  onChange={(next) => setResolution((current) => ({ ...current, [field.key]: next }))}
+                  placeholder={`Enter ${field.label.toLowerCase()}`}
                 />
-              </div>
+              </FormField>
             ))}
             <div className="flex justify-end">
-              <Button
-                size="sm"
-                className="gap-1.5"
-                disabled={isClosed || resolutionMutation.isPending}
-                onClick={() => resolutionMutation.mutate()}
-              >
-                <Save className="size-4" />
-                {resolutionMutation.isPending ? "Saving…" : "Save resolution"}
+              <Button disabled={isClosed} loading={resolutionMutation.isPending} onClick={() => resolutionMutation.mutate()}>
+                Save resolution
               </Button>
             </div>
           </div>
         ) : null}
 
         {tab === "attachments" ? (
-          <div className="space-y-3">
-            <div className="flex justify-end">
-              <input
-                ref={fileInputRef}
-                type="file"
-                className="hidden"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) uploadMutation.mutate(file);
-                  event.target.value = "";
-                }}
-              />
-              <Button
-                size="sm"
-                variant="outline"
-                className="gap-1.5"
-                disabled={uploadMutation.isPending}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload className="size-4" />
-                Upload attachment
-              </Button>
+          <div className="space-y-4">
+            <NativeInput
+              type="file"
+              disabled={uploadMutation.isPending}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) uploadMutation.mutate(file);
+              }}
+            />
+            <div className="overflow-hidden rounded border border-gray-200">
+              <DataTable value={attachmentsQuery.data ?? []} dataKey="id" emptyMessage={<EmptyState icon="pi pi-paperclip" text="No attachments yet." />}>
+                <Column header="File" body={(item: TicketAttachment) => <span className="font-medium text-gray-900">{item.filename}</span>} />
+                <Column header="Uploaded by" body={(item: TicketAttachment) => item.uploader_name ?? `User #${item.uploaded_by}`} />
+                <Column header="Date" body={(item: TicketAttachment) => formatDateTime(item.created_at)} />
+                <Column header="Size" body={(item: TicketAttachment) => (item.size_bytes ? `${(item.size_bytes / 1024).toFixed(1)} KB` : "—")} />
+                <Column
+                  align="right"
+                  body={(item: TicketAttachment) => (
+                    <Button size="sm" variant="outline" icon="pi pi-download" onClick={() => void downloadAttachment(item.id, item.filename)}>
+                      Download
+                    </Button>
+                  )}
+                />
+              </DataTable>
             </div>
-            {(attachmentsQuery.data ?? []).map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex size-9 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
-                    <Paperclip className="size-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-gray-900">{item.filename}</p>
-                    <p className="text-xs text-gray-400">
-                      {item.uploader_name ?? `User #${item.uploaded_by}`} ·{" "}
-                      {formatDateTime(item.created_at)}
-                      {item.size_bytes ? ` · ${(item.size_bytes / 1024).toFixed(1)} KB` : ""}
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 shrink-0"
-                  onClick={() =>
-                    void api
-                      .getBlob(`/tickets/${ticketId}/attachments/${item.id}/content`)
-                      .then((blob) => {
-                        const url = URL.createObjectURL(blob);
-                        const anchor = document.createElement("a");
-                        anchor.href = url;
-                        anchor.download = item.filename;
-                        anchor.click();
-                        URL.revokeObjectURL(url);
-                      })
-                      .catch((error: Error) => toast.error(error.message))
-                  }
-                >
-                  <Download className="size-4" />
-                  Download
-                </Button>
-              </div>
-            ))}
-            {attachmentsQuery.data?.length === 0 ? (
-              <p className="py-8 text-center text-sm text-gray-400">No attachments yet.</p>
-            ) : null}
           </div>
         ) : null}
 
         {tab === "history" ? (
           <div>
-            <div className="relative space-y-0">
-              {(historyQuery.data ?? []).map((item, index) => (
-                <div key={item.id} className="relative flex gap-4 pb-6">
-                  {index < (historyQuery.data?.length ?? 0) - 1 ? (
-                    <span
-                      className="absolute left-5 top-10 bottom-0 w-px bg-gradient-to-b from-sky-200 to-transparent"
-                    />
-                  ) : null}
-                  <UserAvatar
-                    name={item.actor_name ?? "System"}
-                    tone={item.action.includes("status") ? "amber" : "sky"}
-                  />
-                  <div className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-gray-900">
-                        {historyActionLabel(item.action)}
-                      </p>
-                      <p className="flex items-center gap-1 text-xs text-gray-400">
-                        <Clock className="size-3" />
-                        {formatDateTime(item.created_at)}
-                      </p>
-                    </div>
-                    <p className="mt-0.5 text-xs font-medium text-gray-500">
-                      {item.actor_name ?? "System"}
-                    </p>
-                    {item.detail ? (
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-gray-600">
-                        {item.detail}
-                      </p>
-                    ) : null}
-                  </div>
+            <Timeline
+              className="ui-timeline"
+              value={historyQuery.data ?? []}
+              align="left"
+              content={(item: TicketHistoryEntry) => (
+                <div className="pb-5">
+                  <p className="text-[13px] font-medium text-gray-900">{formatLabel(item.action)}</p>
+                  <p className="mt-0.5 text-xs text-gray-500">
+                    {item.actor_name ?? "System"} · {formatDateTime(item.created_at)}
+                  </p>
+                  {item.detail ? <p className="mt-1.5 whitespace-pre-wrap text-[13px] text-gray-600">{stripFormatting(item.detail)}</p> : null}
                 </div>
-              ))}
-            </div>
-            {historyQuery.data?.length === 0 ? (
-              <p className="py-8 text-center text-sm text-gray-400">No history yet.</p>
-            ) : null}
+              )}
+            />
+            {historyQuery.data?.length === 0 ? <EmptyState icon="pi pi-history" text="No history yet." /> : null}
           </div>
         ) : null}
           </div>
         </div>
       </div>
-    </div>
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete ticket"
+        confirmLabel="Delete ticket"
+        pending={deleteMutation.isPending}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => deleteMutation.mutate()}
+      >
+        Delete <strong className="text-gray-900">#{ticket.ticket_number ?? ticket.id} · {ticket.title}</strong>? The ticket, its comments and attachments will be permanently removed.
+      </ConfirmDialog>
+    </Card>
   );
 }

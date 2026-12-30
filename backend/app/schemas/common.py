@@ -727,6 +727,8 @@ class IssueCreate(BaseModel):
     epic_color: str | None = None
     start_date: date | None = None
     due_date: date | None = None
+    github_issue_number: int | None = Field(default=None, ge=1)
+    github_issue_url: str | None = Field(default=None, max_length=500)
 
 
 class IssueUpdate(BaseModel):
@@ -827,6 +829,8 @@ class IssueRead(ORMModel):
     child_done_count: int = 0
     progress_percent: int = 0
     commit_count: int = 0
+    github_issue_number: int | None = None
+    github_issue_url: str | None = None
 
 
 class BoardColumnRead(BaseModel):
@@ -1090,6 +1094,26 @@ class GitHubCommitListRead(BaseModel):
     per_page: int
     has_more: bool
     ref: str | None = None
+
+
+class GitHubIssueRead(BaseModel):
+    number: int
+    title: str
+    body: str | None = None
+    state: str
+    html_url: str
+    labels: list[str] = []
+    author_login: str | None = None
+    created_at: datetime | None = None
+    imported: bool = False
+
+
+class GitHubIssueListRead(BaseModel):
+    items: list[GitHubIssueRead]
+    repository_full_name: str
+    page: int
+    per_page: int
+    has_more: bool
 
 
 class DevelopmentActivityRead(ORMModel):

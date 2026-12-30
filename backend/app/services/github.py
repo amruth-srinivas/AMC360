@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.entities import GitHubInstallation, GitHubRepository
-from app.schemas.common import GitHubBranchRead, GitHubCommitRead, GitHubStatusRead
+from app.schemas.common import GitHubBranchRead, GitHubCommitRead, GitHubIssueRead, GitHubStatusRead
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +104,29 @@ def _base_headers(token: str) -> dict[str, str]:
 
 def _raise_for_github(response: httpx.Response, action: str) -> None:
     status = response.status_code
-    logger.warning("GitHub API %s failed with HTTP %s", action, status)
+    gh_message = ""
+    try:
+        payload = response.json()
+        if isinstance(payload, dict):
+            gh_message = str(payload.get("message") or "").strip()
+    except Exception:
+        gh_message = ""
+    logger.warning(
+        "GitHub API %s failed with HTTP %s%s",
+        action,
+        status,
+        f" ({gh_message})" if gh_message else "",
+    )
     if status in {401, 403}:
+        if "issues" in action:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "GitHub denied access to issues. On the Chronos GitHub App, set "
+                    "Repository permissions → Issues → Read-only, then accept the new "
+                    "permission on the installation."
+                ),
+            )
         raise HTTPException(
             status_code=502,
             detail="GitHub authentication failed. Confirm the App ID, private key, and installation permissions.",
@@ -169,6 +190,10 @@ async def _installation_token(github_installation_id: int) -> str:
         return token
 
 
+def _forget_installation_token(github_installation_id: int) -> None:
+    _token_cache.pop(github_installation_id, None)
+
+
 def parse_commit_payload(
     payload: dict[str, Any],
     *,
@@ -229,6 +254,22 @@ def release_git_tag_name(version: str) -> str:
     if not slug.lower().startswith("v"):
         slug = f"v{slug}"
     return slug[:100]
+
+
+async def resolve_project_repository(db: AsyncSession, project: Any) -> GitHubRepository:
+    repo_id = getattr(project, "github_repository_id", None)
+    if repo_id:
+        repo, _ = await _enabled_repo(db, int(repo_id))
+        return repo
+    url = getattr(project, "github_url", None)
+    if url:
+        matched = match_repository_for_url(str(url), await list_enabled_repositories(db))
+        if matched:
+            return matched
+    raise HTTPException(
+        status_code=400,
+        detail="Link a GitHub repository on this project first",
+    )
 
 
 async def list_enabled_repositories(db: AsyncSession) -> list[GitHubRepository]:
@@ -517,6 +558,121 @@ async def list_commits(
         if isinstance(item, dict)
     ]
     return items, len(items) == per_page, selected_ref
+
+
+def parse_issue_payload(payload: dict[str, Any]) -> GitHubIssueRead | None:
+    if payload.get("pull_request"):
+        return None
+    try:
+        number = int(payload.get("number"))
+    except (TypeError, ValueError):
+        return None
+    title = str(payload.get("title") or "").strip()
+    if number < 1 or not title:
+        return None
+    labels: list[str] = []
+    for label in payload.get("labels") or []:
+        if isinstance(label, dict) and label.get("name"):
+            labels.append(str(label["name"]).strip())
+        elif isinstance(label, str) and label.strip():
+            labels.append(label.strip())
+    user = payload.get("user") if isinstance(payload.get("user"), dict) else {}
+    created_raw = payload.get("created_at")
+    created_at = None
+    if created_raw:
+        try:
+            created_at = datetime.fromisoformat(str(created_raw).replace("Z", "+00:00"))
+        except ValueError:
+            created_at = None
+    body = str(payload.get("body") or "").strip() or None
+    html_url = str(payload.get("html_url") or "").strip()
+    return GitHubIssueRead(
+        number=number,
+        title=title,
+        body=body,
+        state=str(payload.get("state") or "open"),
+        html_url=html_url,
+        labels=labels,
+        author_login=str(user.get("login") or "").strip() or None,
+        created_at=created_at,
+    )
+
+
+async def _installation_permissions(github_installation_id: int) -> dict[str, str]:
+    detail = await _request(
+        "GET",
+        f"/app/installations/{github_installation_id}",
+        token=build_app_jwt(),
+        action="get installation",
+    )
+    raw = (detail or {}).get("permissions") if isinstance(detail, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): str(value) for key, value in raw.items()}
+
+
+def _require_issues_permission(account: str | None, github_installation_id: int, permissions: dict[str, str]) -> None:
+    if str(permissions.get("issues") or "").lower() in {"read", "write"}:
+        return
+    granted = ", ".join(f"{key}={value}" for key, value in sorted(permissions.items())) or "none"
+    who = account or "this GitHub account"
+    raise HTTPException(
+        status_code=502,
+        detail=(
+            f"The GitHub installation for {who} has not accepted Issues: Read yet "
+            f"(current permissions: {granted}). Open "
+            f"https://github.com/settings/installations/{github_installation_id} "
+            "and accept the updated permissions, then try Autoload again."
+        ),
+    )
+
+
+async def list_github_issues(
+    db: AsyncSession,
+    repository_id: int,
+    *,
+    page: int = 1,
+    per_page: int = 30,
+    state: str = "open",
+) -> tuple[list[GitHubIssueRead], bool, str]:
+    repo, installation = await _enabled_repo(db, repository_id)
+    page = max(1, page)
+    per_page = min(max(1, per_page), 50)
+    selected_state = state if state in {"open", "closed", "all"} else "open"
+    permissions = await _installation_permissions(installation.github_installation_id)
+    _require_issues_permission(
+        installation.account_login,
+        installation.github_installation_id,
+        permissions,
+    )
+    _forget_installation_token(installation.github_installation_id)
+
+    async def _fetch(token: str) -> Any:
+        return await _request(
+            "GET",
+            _repo_commits_path(repo, "/issues"),
+            token=token,
+            params={"state": selected_state, "page": page, "per_page": per_page, "sort": "updated"},
+            action="list issues",
+        )
+
+    token = await _installation_token(installation.github_installation_id)
+    try:
+        payload = await _fetch(token)
+    except HTTPException as exc:
+        if exc.status_code != 502:
+            raise
+        _forget_installation_token(installation.github_installation_id)
+        payload = await _fetch(await _installation_token(installation.github_installation_id))
+    raw = payload if isinstance(payload, list) else []
+    items = [
+        parsed
+        for item in raw
+        if isinstance(item, dict)
+        for parsed in [parse_issue_payload(item)]
+        if parsed is not None
+    ]
+    return items, len(raw) == per_page, repo.full_name
 
 
 async def fetch_commit(

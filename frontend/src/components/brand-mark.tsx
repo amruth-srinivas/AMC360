@@ -2,6 +2,25 @@ import { cn } from "../lib/utils";
 
 /** Crest-only logo (transparent) — login / marketing surfaces */
 export const BRAND_LOGO_SRC = "/Neon-C_Pixel_Crest__1_-removebg-preview.png";
+/** Full crest with wordmark on a black background. */
+export const BRAND_CREST_SRC = "/Neon-C%20Pixel%20Crest.png";
+
+/** Crest images cropped to their artwork, dropping the empty square margins. */
+export function BrandCrest({ className }: { className?: string }) {
+  return (
+    <span className={cn("brand-crop brand-crop-full", className)}>
+      <img src={BRAND_CREST_SRC} alt="Chronos" draggable={false} />
+    </span>
+  );
+}
+
+export function BrandIcon({ className }: { className?: string }) {
+  return (
+    <span className={cn("brand-crop brand-crop-icon", className)}>
+      <img src={BRAND_LOGO_SRC} alt="" aria-hidden draggable={false} />
+    </span>
+  );
+}
 
 const LOGO_HEIGHT = {
   sm: "h-10",
@@ -87,7 +106,7 @@ export function BrandMark({
   );
 }
 
-/** Post-login header — text only */
+/** Post-login header — crest icon + wordmark */
 export function BrandWordmark({
   variant = "dark",
   className,
@@ -97,5 +116,10 @@ export function BrandWordmark({
   className?: string;
   size?: "sm" | "md" | "lg";
 }) {
-  return <BrandText variant={variant} size={size} className={className} />;
+  return (
+    <span className="flex items-center gap-2.5">
+      <BrandIcon className="h-9" />
+      <BrandText variant={variant} size={size} className={className} />
+    </span>
+  );
 }

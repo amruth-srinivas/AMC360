@@ -27,6 +27,26 @@ export type GitHubCommit = {
   ref: string | null;
 };
 
+export type GitHubIssue = {
+  number: number;
+  title: string;
+  body: string | null;
+  state: string;
+  html_url: string;
+  labels: string[];
+  author_login: string | null;
+  created_at: string | null;
+  imported: boolean;
+};
+
+export type GitHubIssueList = {
+  items: GitHubIssue[];
+  repository_full_name: string;
+  page: number;
+  per_page: number;
+  has_more: boolean;
+};
+
 export type GitHubCommitList = {
   items: GitHubCommit[];
   page: number;

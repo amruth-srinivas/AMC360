@@ -1,3 +1,5 @@
+import { stripFormatting } from "../lib/rich-text";
+import { NativeInput } from "./ui/controls";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -23,13 +25,13 @@ import {
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Modal } from "react-aria-components";
+import { Modal } from "./ui/dialog";
 import { useNavigate, useParams } from "react-router-dom";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 
 import { FormattedTextarea } from "./formatted-textarea";
 import type { ReportType } from "./project-report-library";
-import { Backdrop } from "./tailgrids/core/overlay";
+import { Backdrop } from "./ui/dialog";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { FormField } from "./ui/form-field";
@@ -634,7 +636,7 @@ function ReleaseCard({
         </button>
       ) : (
         <p className="mt-3 line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-snug text-ink-dim">
-          {item.description || "No epic linked"}
+          {stripFormatting(item.description) || "No epic linked"}
         </p>
       )}
       <p className="mt-0.5 text-[11px] text-ink-faint">
@@ -980,7 +982,7 @@ export function ProjectReleasesPanel({
                 <Input type="date" value={targetDate} onChange={setTargetDate} />
               </FormField>
               <FormField label="Description">
-                <Textarea
+                <FormattedTextarea compact emoji={false}
                   value={description}
                   onChange={setDescription}
                   rows={3}
@@ -998,7 +1000,7 @@ export function ProjectReleasesPanel({
                           key={epic.id}
                           className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-gray-50"
                         >
-                          <input
+                          <NativeInput
                             type="checkbox"
                             checked={checked}
                             onChange={() =>
@@ -1424,7 +1426,7 @@ function ReleaseDetailView({
           <Input type="date" value={targetDate} onChange={setTargetDate} />
         </FormField>
         <FormField label="Description" className="sm:col-span-2">
-          <Textarea value={description} onChange={setDescription} rows={3} />
+          <FormattedTextarea compact emoji={false} value={description} onChange={setDescription} rows={3} />
         </FormField>
       </section>
 
@@ -1641,7 +1643,9 @@ function ReleaseDetailView({
           value={notes}
           onChange={setNotes}
           rows={10}
-          placeholder="Markdown release notes"
+          placeholder="Write release notes"
+          dialect="markdown"
+          emoji={false}
           disabled={!canPublish}
         />
       </section>

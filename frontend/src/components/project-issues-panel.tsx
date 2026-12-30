@@ -1,4 +1,14 @@
-﻿import {
+import { Chips } from "primereact/chips";
+import { Dropdown } from "primereact/dropdown";
+import { MultiSelect } from "primereact/multiselect";
+import { ProgressBar as PrimeProgressBar } from "primereact/progressbar";
+import { SelectButton } from "primereact/selectbutton";
+import { Skeleton } from "primereact/skeleton";
+import { FormattedTextarea } from "./formatted-textarea";
+import { FormatChatMessage } from "./format-chat-message";
+import { stripFormatting } from "../lib/rich-text";
+import { DateInput, NativeInput, NativeSelect, NativeTextarea } from "./ui/controls";
+import {
   DndContext,
   DragOverlay,
   PointerSensor,
@@ -32,6 +42,7 @@ import {
   ChevronRight,
   Columns3,
   GitCommitHorizontal,
+  Github,
   GripVertical,
   LayoutList,
   MoreHorizontal,
@@ -45,8 +56,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Modal } from "react-aria-components";
-import { toast } from "sonner";
+import { Modal } from "./ui/dialog";
+import { toast } from "./ui/toast";
 
 import {
   IssuesHelpButton,
@@ -65,13 +76,14 @@ import {
   PendingAttachmentPicker,
   uploadIssueAttachments,
 } from "./issue-attachments";
-import { Backdrop } from "./tailgrids/core/overlay";
+import { Backdrop } from "./ui/dialog";
 import { UserAvatar } from "./ui/avatar";
-import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
+import { Badge, type BadgeVariant } from "./ui/badge";
+import { Button, IconButton } from "./ui/button";
 import { api } from "../lib/api";
 import { useAuth } from "../store/use-auth";
 import { cn } from "../lib/utils";
+import type { GitHubIssue, GitHubIssueList } from "./github-types";
 
 export type IssueType = "epic" | "story" | "task" | "bug";
 export type IssueStatus =
@@ -134,6 +146,8 @@ export type Issue = {
   child_done_count: number;
   progress_percent?: number;
   commit_count?: number;
+  github_issue_number?: number | null;
+  github_issue_url?: string | null;
   created_at?: string;
   updated_at?: string;
   children?: Issue[];
@@ -164,7 +178,7 @@ type ProjectMember = {
 const BOARD_COLUMNS: Array<{ status: IssueStatus; label: string; className: string }> = [
   { status: "backlog", label: "Backlog", className: "bg-gray-100 text-gray-700" },
   { status: "todo", label: "To Do", className: "bg-slate-100 text-slate-700" },
-  { status: "in_progress", label: "In Progress", className: "bg-indigo-100 text-indigo-700" },
+  { status: "in_progress", label: "In Progress", className: "bg-blue-100 text-blue-700" },
   { status: "blocked", label: "Blocked", className: "bg-rose-100 text-rose-800" },
   { status: "in_review", label: "In Review", className: "bg-amber-100 text-amber-800" },
   { status: "done", label: "Done", className: "bg-emerald-100 text-emerald-800" },
@@ -178,7 +192,7 @@ const STATUS_OPTIONS: Array<{ value: IssueStatus; label: string }> = BOARD_COLUM
 const BOARD_COLUMN_ACCENT: Record<IssueStatus, string> = {
   backlog: "border-t-gray-400",
   todo: "border-t-slate-400",
-  in_progress: "border-t-indigo-500",
+  in_progress: "border-t-blue-500",
   blocked: "border-t-rose-500",
   in_review: "border-t-amber-500",
   done: "border-t-emerald-500",
@@ -396,13 +410,17 @@ function statusMeta(status: IssueStatus) {
   return BOARD_COLUMNS.find((c) => c.status === status) ?? BOARD_COLUMNS[0];
 }
 
+const STATUS_VARIANT: Record<IssueStatus, BadgeVariant> = {
+  backlog: "neutral",
+  todo: "neutral",
+  in_progress: "info",
+  blocked: "danger",
+  in_review: "warning",
+  done: "success",
+};
+
 function IssueStatusPill({ status }: { status: IssueStatus }) {
-  const meta = statusMeta(status);
-  return (
-    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium", meta.className)}>
-      {meta.label}
-    </span>
-  );
+  return <Badge variant={STATUS_VARIANT[status] ?? "neutral"}>{statusMeta(status).label}</Badge>;
 }
 
 function GitLinkBadge({ count }: { count?: number }) {
@@ -426,25 +444,9 @@ function TypeIcon({ type, className }: { type: IssueType; className?: string }) 
 }
 
 function SprintBadge({ status }: { status: SprintStatus }) {
-  if (status === "active") {
-    return (
-      <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-        Active
-      </span>
-    );
-  }
-  if (status === "completed") {
-    return (
-      <span className="rounded bg-gray-400 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-        Done
-      </span>
-    );
-  }
-  return (
-    <span className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-      Planned
-    </span>
-  );
+  if (status === "active") return <Badge variant="info">Active</Badge>;
+  if (status === "completed") return <Badge variant="success">Done</Badge>;
+  return <Badge variant="neutral">Planned</Badge>;
 }
 
 function formatDate(value: string | null | undefined) {
@@ -462,20 +464,18 @@ function formatDate(value: string | null | undefined) {
 
 function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-gray-200 bg-gray-50/50 px-6 py-12 text-center">
-      <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-400">
-        <LayoutList className="h-5 w-5" />
-      </div>
-      <p className="max-w-sm text-sm text-gray-500">{children}</p>
+    <div className="flex flex-col items-center justify-center gap-2 rounded border border-gray-200 bg-white px-6 py-10 text-center">
+      <i className="pi pi-list text-lg text-gray-400" aria-hidden />
+      <p className="max-w-sm text-[13px] text-gray-500">{children}</p>
     </div>
   );
 }
 
 function IssuesLoadingSkeleton() {
   return (
-    <div className="animate-pulse space-y-4">
-      <div className="h-11 rounded-xl border border-gray-200 bg-white" />
-      <div className="h-64 rounded-xl border border-gray-200 bg-white" />
+    <div className="space-y-4">
+      <Skeleton width="220px" height="32px" />
+      <Skeleton height="240px" />
     </div>
   );
 }
@@ -486,42 +486,6 @@ function severityVariant(severity: BugSeverity | null | undefined) {
   return "neutral" as const;
 }
 
-function toIsoDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function parseIsoDate(value: string | null | undefined): Date | null {
-  if (!value) return null;
-  const d = new Date(value.includes("T") ? value : `${value}T12:00:00`);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-
-function buildMonthGrid(viewMonth: Date) {
-  const year = viewMonth.getFullYear();
-  const month = viewMonth.getMonth();
-  const firstDow = new Date(year, month, 1).getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const daysInPrev = new Date(year, month, 0).getDate();
-  const cells: { date: Date; inMonth: boolean }[] = [];
-
-  for (let i = firstDow - 1; i >= 0; i -= 1) {
-    cells.push({ date: new Date(year, month - 1, daysInPrev - i), inMonth: false });
-  }
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    cells.push({ date: new Date(year, month, day), inMonth: true });
-  }
-  let nextDay = 1;
-  while (cells.length % 7 !== 0) {
-    cells.push({ date: new Date(year, month + 1, nextDay), inMonth: false });
-    nextDay += 1;
-  }
-  return cells;
-}
-
-/** Inline month grid — calendar is always visible (no popover / native date input). */
 function DateField({
   label,
   value,
@@ -533,104 +497,17 @@ function DateField({
   onChange: (next: string | null) => void;
   allowClear?: boolean;
 }) {
-  const selected = parseIsoDate(value);
-  const [viewMonth, setViewMonth] = useState(() => {
-    const base = selected ?? new Date();
-    return new Date(base.getFullYear(), base.getMonth(), 1);
-  });
-
-  useEffect(() => {
-    const parsed = parseIsoDate(value);
-    if (!parsed) return;
-    setViewMonth((prev) => {
-      if (prev.getFullYear() === parsed.getFullYear() && prev.getMonth() === parsed.getMonth()) {
-        return prev;
-      }
-      return new Date(parsed.getFullYear(), parsed.getMonth(), 1);
-    });
-  }, [value]);
-
-  const cells = useMemo(() => buildMonthGrid(viewMonth), [viewMonth]);
-  const weekDays = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-  const todayIso = toIsoDate(new Date());
-
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
-      {label ? (
-        <span className="mb-2 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
-          {label}
-        </span>
-      ) : null}
-
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          aria-label="Previous month"
-          onClick={() =>
-            setViewMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
-          }
-          className="rounded-md p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
-        <span className="text-sm font-semibold text-gray-900">
-          {viewMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
-        </span>
-        <button
-          type="button"
-          aria-label="Next month"
-          onClick={() =>
-            setViewMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
-          }
-          className="rounded-md p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="grid grid-cols-7 gap-0.5 text-center">
-        {weekDays.map((day) => (
-          <div key={day} className="py-1 text-[10px] font-semibold uppercase text-gray-400">
-            {day}
-          </div>
-        ))}
-        {cells.map((cell) => {
-          const iso = toIsoDate(cell.date);
-          const isSelected = value === iso;
-          const isToday = todayIso === iso;
-          return (
-            <button
-              key={`${iso}-${cell.inMonth ? "in" : "out"}`}
-              type="button"
-              onClick={() => onChange(isSelected && allowClear ? null : iso)}
-              className={cn(
-                "mx-auto flex h-8 w-8 items-center justify-center rounded-full text-xs font-medium transition",
-                !cell.inMonth && "text-gray-300 hover:bg-gray-50",
-                cell.inMonth && !isSelected && "text-gray-800 hover:bg-primary/10",
-                isSelected && "bg-primary text-white shadow-sm hover:bg-primary",
-                isToday && !isSelected && "ring-2 ring-primary/30 ring-offset-1",
-              )}
-            >
-              {cell.date.getDate()}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2">
-        <span className={cn("text-xs", value ? "font-medium text-gray-700" : "text-gray-400")}>
-          {value ? formatDate(value) : "No date selected"}
-        </span>
-        {allowClear && value ? (
-          <button
-            type="button"
-            className="text-xs font-medium text-gray-500 transition hover:text-rose-600"
-            onClick={() => onChange(null)}
-          >
-            Clear
-          </button>
-        ) : null}
-      </div>
+    <div className="min-w-0">
+      {label ? <p className="ui-label mb-1.5">{label}</p> : null}
+      <DateInput
+        className="w-full"
+        value={value ?? ""}
+        onChange={(next) => {
+          if (!next && !allowClear) return;
+          if ((next || null) !== (value || null)) onChange(next || null);
+        }}
+      />
     </div>
   );
 }
@@ -642,50 +519,16 @@ function LabelsInput({
   value: string[];
   onChange: (next: string[]) => void;
 }) {
-  const [draft, setDraft] = useState("");
-
-  function addTag(raw: string) {
-    const tag = raw.trim();
-    if (!tag || value.includes(tag)) return;
-    onChange([...value, tag]);
-    setDraft("");
-  }
-
   return (
-    <div className="rounded-lg border border-gray-200 bg-white px-2 py-1.5 focus-within:border-primary/50">
-      <div className="flex flex-wrap gap-1.5">
-        {value.map((tag) => (
-          <span
-            key={tag}
-            className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary"
-          >
-            {tag}
-            <button
-              type="button"
-              className="text-primary/70 hover:text-primary"
-              onClick={() => onChange(value.filter((t) => t !== tag))}
-              aria-label={`Remove ${tag}`}
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </span>
-        ))}
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === ",") {
-              e.preventDefault();
-              addTag(draft);
-            } else if (e.key === "Backspace" && !draft && value.length) {
-              onChange(value.slice(0, -1));
-            }
-          }}
-          placeholder={value.length ? "Add label…" : "Type a label and press Enter"}
-          className="min-w-[8rem] flex-1 border-0 bg-transparent py-1 text-sm outline-none placeholder:text-gray-400"
-        />
-      </div>
-    </div>
+    <Chips
+      className="ui-chips"
+      value={value}
+      separator=","
+      addOnBlur
+      allowDuplicate={false}
+      placeholder={value.length ? "Add label" : "Type a label and press Enter"}
+      onChange={(event) => onChange([...new Set(((event.value ?? []) as string[]).map((tag) => tag.trim()).filter(Boolean))])}
+    />
   );
 }
 
@@ -738,15 +581,11 @@ function ProgressBar({ done, total, percent }: { done: number; total: number; pe
   const pct = percent ?? (total ? Math.round((done / total) * 100) : 0);
   return (
     <div className="flex min-w-[120px] flex-col gap-1">
-      <div className="flex items-center justify-between text-[10px] text-gray-500">
-        <span>
-          {done}/{total} done
-        </span>
+      <div className="flex items-center justify-between text-[11px] tabular-nums text-gray-500">
+        <span>{done}/{total} done</span>
         <span>{pct}%</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-gray-100">
-        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
-      </div>
+      <PrimeProgressBar value={pct} showValue={false} className="ui-progress" />
     </div>
   );
 }
@@ -762,121 +601,105 @@ function MemberSelect({
   onChange: (ids: number[]) => void;
   placeholder?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-  const selected = members.filter((m) => value.includes(m.id));
-  const filtered = members.filter(
-    (m) =>
-      !q.trim() ||
-      m.name.toLowerCase().includes(q.toLowerCase()) ||
-      m.email.toLowerCase().includes(q.toLowerCase()),
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
-
-  function toggle(id: number) {
-    if (value.includes(id)) {
-      onChange(value.filter((item) => item !== id));
-      return;
-    }
-    onChange([...value, id]);
-  }
-
-  const extra = selected.length - 2;
-  const summary =
-    selected.length === 0
-      ? null
-      : extra > 0
-        ? `${selected[0].name} +${extra + 1}`
-        : selected.map((m) => m.name).join(", ");
-
   return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-left text-sm hover:border-gray-300"
-      >
-        {selected.length > 0 ? (
-          <>
-            <span className="inline-flex items-center">
-              {selected.slice(0, 3).map((m, index) => (
-                <span key={m.id} className={cn(index > 0 && "-ml-1.5")}>
-                  <UserAvatar name={m.name} userId={m.id} hasAvatar={m.has_avatar} size="sm" />
-                </span>
-              ))}
-            </span>
-            <span className="min-w-0 flex-1 truncate font-medium text-gray-800">{summary}</span>
-          </>
+    <MultiSelect
+      className="w-full"
+      value={value}
+      options={members}
+      optionLabel="name"
+      optionValue="id"
+      placeholder={placeholder}
+      filter
+      filterBy="name,email"
+      filterPlaceholder="Search members"
+      resetFilterOnHide
+      showClear={value.length > 0}
+      maxSelectedLabels={2}
+      selectedItemsLabel="{0} people"
+      emptyMessage="No members"
+      emptyFilterMessage="No matches"
+      itemTemplate={(member: ProjectMember) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <UserAvatar name={member.name} userId={member.id} hasAvatar={member.has_avatar} size="sm" />
+          <span className="min-w-0">
+            <span className="block truncate font-medium text-gray-900">{member.name}</span>
+            <span className="block truncate text-[11px] text-gray-500">{member.email}</span>
+          </span>
+        </span>
+      )}
+      onChange={(event) => onChange((event.value ?? []) as number[])}
+    />
+  );
+}
+
+type ParentOption = { id: number; title: string; search: string; issue: Issue | null; epic?: Issue | null };
+
+function ParentSelect({
+  options,
+  value,
+  onChange,
+  emptyLabel,
+  searchPlaceholder,
+  emptyMessage,
+}: {
+  options: ParentOption[];
+  value: number | null;
+  onChange: (id: number | null) => void;
+  emptyLabel: string;
+  searchPlaceholder: string;
+  emptyMessage?: string;
+}) {
+  const none: ParentOption = { id: -1, title: emptyLabel, search: emptyLabel, issue: null };
+  const selected = options.some((option) => option.id === value) ? value : null;
+  return (
+    <Dropdown
+      className="w-full"
+      value={selected}
+      options={options.length ? [none, ...options] : []}
+      optionLabel="title"
+      optionValue="id"
+      placeholder={emptyLabel}
+      filter
+      filterBy="search"
+      filterPlaceholder={searchPlaceholder}
+      resetFilterOnHide
+      emptyMessage={emptyMessage ?? "Nothing to select"}
+      emptyFilterMessage="No matches"
+      valueTemplate={(option: ParentOption | undefined) =>
+        option?.issue ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <TypeIcon type={option.issue.type} className="shrink-0" />
+            <span className="truncate">{option.title}</span>
+            {option.epic ? <span className="truncate text-xs text-gray-500">· {option.epic.title}</span> : null}
+          </span>
         ) : (
-          <>
-            <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-gray-300 text-gray-400">
-              <Plus className="h-3 w-3" />
+          <span>{emptyLabel}</span>
+        )
+      }
+      itemTemplate={(option: ParentOption) =>
+        option.issue ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <TypeIcon type={option.issue.type} className="shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{option.title}</span>
+              {option.epic !== undefined ? (
+                <span className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                  {option.epic ? <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: option.epic.epic_color || "#8B5CF6" }} /> : null}
+                  <span className="truncate">{option.epic ? option.epic.title : "No epic"}</span>
+                </span>
+              ) : null}
             </span>
-            <span className="text-gray-400">{placeholder}</span>
-          </>
-        )}
-        <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
-      </button>
-      {open ? (
-        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] w-full min-w-[220px] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-          <div className="border-b border-gray-100 p-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="Search members…"
-                className="w-full rounded-md border border-gray-200 py-1.5 pl-7 pr-2 text-sm outline-none hover:border-gray-300 focus:border-gray-400"
-                autoFocus
-              />
-            </div>
-          </div>
-          <div className="max-h-48 overflow-y-auto py-1">
-            <button
-              type="button"
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
-              onClick={() => {
-                onChange([]);
-                setQ("");
-              }}
-            >
-              <span className="h-6 w-6 rounded-full border border-dashed border-gray-300" />
-              Unassigned
-            </button>
-            {filtered.map((m) => {
-              const checked = value.includes(m.id);
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-primary/[0.04]"
-                  onClick={() => toggle(m.id)}
-                >
-                  <UserAvatar name={m.name} userId={m.id} hasAvatar={m.has_avatar} size="sm" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-gray-900">{m.name}</span>
-                    <span className="block truncate text-[11px] text-gray-400">{m.email}</span>
-                  </span>
-                  {checked ? <Check className="h-4 w-4 text-primary" /> : null}
-                </button>
-              );
-            })}
-            {filtered.length === 0 ? (
-              <p className="px-3 py-3 text-center text-xs text-gray-400">No matches</p>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-    </div>
+            <span className="ml-3 font-mono text-[11px] text-gray-400">{option.issue.key}</span>
+          </span>
+        ) : (
+          <span className="text-gray-500">{option.title}</span>
+        )
+      }
+      onChange={(event) => {
+        const next = event.value == null || event.value === -1 ? null : (event.value as number);
+        if (next !== selected) onChange(next);
+      }}
+    />
   );
 }
 
@@ -885,7 +708,7 @@ function EpicSelect({
   value,
   onChange,
   emptyLabel = "No parent epic",
-  searchPlaceholder = "Search epics…",
+  searchPlaceholder = "Search epics",
 }: {
   epics: Issue[];
   value: number | null;
@@ -893,84 +716,8 @@ function EpicSelect({
   emptyLabel?: string;
   searchPlaceholder?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-  const selected = epics.find((e) => e.id === value) ?? null;
-  const filtered = epics.filter(
-    (e) =>
-      !q.trim() ||
-      e.title.toLowerCase().includes(q.toLowerCase()) ||
-      e.key.toLowerCase().includes(q.toLowerCase()),
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 text-left text-sm hover:border-gray-300"
-      >
-        {selected ? (
-          <>
-            <TypeIcon type="epic" />
-            <span className="min-w-0 flex-1 truncate text-gray-800">{selected.title}</span>
-          </>
-        ) : (
-          <span className="text-gray-400">{emptyLabel}</span>
-        )}
-        <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
-      </button>
-      {open ? (
-        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] max-h-56 w-full min-w-[240px] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-          <div className="border-b border-gray-100 p-2">
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400"
-              autoFocus
-            />
-          </div>
-          <div className="max-h-40 overflow-y-auto py-1">
-            <button
-              type="button"
-              className="flex w-full px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
-              onClick={() => {
-                onChange(null);
-                setOpen(false);
-              }}
-            >
-              {emptyLabel}
-            </button>
-            {filtered.map((e) => (
-              <button
-                key={e.id}
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-primary/[0.04]"
-                onClick={() => {
-                  onChange(e.id);
-                  setOpen(false);
-                }}
-              >
-                <TypeIcon type="epic" />
-                <span className="truncate">{e.title}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
+  const options = epics.map((epic) => ({ id: epic.id, title: epic.title, search: `${epic.title} ${epic.key}`, issue: epic }));
+  return <ParentSelect options={options} value={value} onChange={onChange} emptyLabel={emptyLabel} searchPlaceholder={searchPlaceholder} emptyMessage="No epics yet" />;
 }
 
 function StorySelect({
@@ -986,147 +733,25 @@ function StorySelect({
   onChange: (id: number | null) => void;
   emptyLabel?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const [q, setQ] = useState("");
-  const ref = useRef<HTMLDivElement>(null);
-  const epicById = useMemo(() => new Map(epics.map((epic) => [epic.id, epic])), [epics]);
-  const selected = stories.find((s) => s.id === value) ?? null;
-  const selectedEpic = selected?.parent_id ? epicById.get(selected.parent_id) ?? null : null;
-
-  const filtered = stories.filter((s) => {
-    if (!q.trim()) return true;
-    const needle = q.toLowerCase();
-    const epic = s.parent_id ? epicById.get(s.parent_id) : null;
-    return (
-      s.title.toLowerCase().includes(needle) ||
-      s.key.toLowerCase().includes(needle) ||
-      Boolean(epic?.title.toLowerCase().includes(needle)) ||
-      Boolean(epic?.key.toLowerCase().includes(needle))
-    );
-  });
-
-  const grouped = useMemo(() => {
-    const byEpic = new Map<number | "none", Issue[]>();
-    for (const story of filtered) {
-      const key =
-        story.parent_id && epicById.has(story.parent_id) ? story.parent_id : "none";
-      const list = byEpic.get(key) ?? [];
-      list.push(story);
-      byEpic.set(key, list);
-    }
-    const groups: Array<{ epic: Issue | null; stories: Issue[] }> = [];
-    for (const epic of epics) {
-      const list = byEpic.get(epic.id);
-      if (list?.length) groups.push({ epic, stories: list });
-    }
-    const orphans = byEpic.get("none");
-    if (orphans?.length) groups.push({ epic: null, stories: orphans });
-    return groups;
-  }, [filtered, epics, epicById]);
-
-  useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
-
+  const options = useMemo(() => {
+    const order = new Map(epics.map((epic, index) => [epic.id, index]));
+    const rank = (story: Issue) => (story.parent_id != null ? order.get(story.parent_id) : undefined) ?? epics.length;
+    return [...stories]
+      .sort((a, b) => rank(a) - rank(b))
+      .map((story) => {
+        const epic = epics[rank(story)] ?? null;
+        return { id: story.id, title: story.title, issue: story, epic, search: [story.title, story.key, epic?.title, epic?.key].filter(Boolean).join(" ") };
+      });
+  }, [stories, epics]);
   return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-left text-sm hover:border-emerald-400/50"
-      >
-        {selected ? (
-          <>
-            <TypeIcon type="story" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-gray-800">{selected.title}</span>
-              <span className="block truncate text-[11px] text-gray-400">
-                {selectedEpic ? `Epic · ${selectedEpic.title}` : "No epic"}
-              </span>
-            </span>
-          </>
-        ) : (
-          <span className="text-gray-400">{emptyLabel}</span>
-        )}
-        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-gray-400" />
-      </button>
-      {open ? (
-        <div className="absolute left-0 top-[calc(100%+6px)] z-[80] max-h-72 w-full min-w-[240px] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-          <div className="border-b border-gray-100 p-2">
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search stories…"
-              className="w-full rounded-md border border-gray-200 px-2 py-1.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400"
-              autoFocus
-            />
-          </div>
-          <div className="max-h-56 overflow-y-auto py-1">
-            <button
-              type="button"
-              className="flex w-full px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
-              onClick={() => {
-                onChange(null);
-                setOpen(false);
-              }}
-            >
-              {emptyLabel}
-            </button>
-            {filtered.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-gray-400">No stories yet — create one under an epic first</p>
-            ) : (
-              grouped.map((group) => (
-                <div key={group.epic?.id ?? "none"}>
-                  <div className="flex items-center gap-1.5 px-3 pb-1 pt-2">
-                    {group.epic ? (
-                      <>
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: group.epic.epic_color || "#8B5CF6" }}
-                        />
-                        <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-violet-700">
-                          {group.epic.title}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
-                        No epic
-                      </span>
-                    )}
-                  </div>
-                  {group.stories.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50/80"
-                      onClick={() => {
-                        onChange(s.id);
-                        setOpen(false);
-                      }}
-                    >
-                      <TypeIcon type="story" />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate">{s.title}</span>
-                        {group.epic ? (
-                          <span className="block truncate text-[11px] text-gray-400">
-                            {group.epic.title}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      ) : null}
-    </div>
+    <ParentSelect
+      options={options}
+      value={value}
+      onChange={onChange}
+      emptyLabel={emptyLabel}
+      searchPlaceholder="Search stories"
+      emptyMessage="No stories yet. Create one under an epic first."
+    />
   );
 }
 
@@ -1135,7 +760,6 @@ function PillSelect<T extends string>({
   options,
   onChange,
   renderValue,
-  block = false,
 }: {
   value: T;
   options: Array<{ value: T; label: string; className?: string; hint?: string }>;
@@ -1143,60 +767,28 @@ function PillSelect<T extends string>({
   renderValue: (v: T) => ReactNode;
   block?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    function onDoc(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
-
   return (
-    <div ref={ref} className={cn("relative", block && "w-full")}>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={cn(
-          "inline-flex items-center gap-2 text-left transition",
-          block
-            ? "h-11 w-full justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 hover:border-gray-300"
-            : "rounded-md border border-transparent hover:border-gray-200",
-        )}
-      >
-        <span className="flex min-w-0 flex-1 items-center">{renderValue(value)}</span>
-        <ChevronDown className={cn("shrink-0 text-gray-400", block ? "h-4 w-4" : "h-3 w-3")} />
-      </button>
-      {open ? (
-        <div
-          className={cn(
-            "absolute left-0 top-[calc(100%+6px)] z-[80] overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-lg",
-            block ? "w-full min-w-[220px]" : "min-w-[160px]",
-          )}
-        >
-          {options.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              className={cn(
-                "flex w-full items-center gap-3 text-left hover:bg-primary/[0.04]",
-                block ? "px-3 py-2.5" : "px-3 py-1.5 text-sm",
-                value === opt.value && "bg-primary/[0.03]",
-              )}
-              onClick={() => {
-                onChange(opt.value);
-                setOpen(false);
-              }}
-            >
-              <span className="flex min-w-0 flex-1 items-center gap-2">{renderValue(opt.value)}</span>
-              {value === opt.value ? <Check className="h-4 w-4 shrink-0 text-primary" /> : null}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
+    <Dropdown
+      className="ui-rich-select w-full"
+      value={value}
+      options={options}
+      optionLabel="label"
+      optionValue="value"
+      valueTemplate={() => <span className="flex items-center">{renderValue(value)}</span>}
+      itemTemplate={(option: { value: T }) => <span className="flex items-center gap-2">{renderValue(option.value)}</span>}
+      onChange={(event) => {
+        if (event.value != null && event.value !== value) onChange(event.value as T);
+      }}
+    />
+  );
+}
+
+function DrawerSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3 border-t border-gray-200 pt-5">
+      <h3 className="ui-overline">{title}</h3>
+      {children}
+    </section>
   );
 }
 
@@ -1798,7 +1390,7 @@ function SprintListDisplayMenu({
                 key={key}
                 className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm hover:bg-gray-50"
               >
-                <input
+                <NativeInput
                   type="checkbox"
                   checked={config[key]}
                   onChange={(e) => onChange({ ...config, [key]: e.target.checked })}
@@ -1935,9 +1527,9 @@ function SortableIssueRow({
         {display.description && issue.description?.trim() ? (
           <span
             className="min-w-0 shrink truncate text-xs text-gray-400"
-            title={issue.description.trim()}
+            title={stripFormatting(issue.description).trim()}
           >
-            · {issue.description.trim()}
+            · {stripFormatting(issue.description).trim()}
           </span>
         ) : null}
       </button>
@@ -2089,7 +1681,7 @@ function TagEpicReleaseDialog({
   return (
     <Backdrop isOpen={Boolean(epic)} onOpenChange={(open) => (!open ? onClose() : null)}>
       <Modal>
-        <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]">
+        <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-[min(720px,calc(100vw-2rem))] max-sm:max-w-[calc(100%-1.5rem)]">
           <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
             <div>
               <h3 className="text-base font-semibold text-gray-900">Tag release</h3>
@@ -2191,7 +1783,7 @@ function TagEpicReleaseDialog({
                         Or create a new release
                       </p>
                       <div className="flex gap-2">
-                        <input
+                        <NativeInput
                           value={version}
                           onChange={(event) => setVersion(event.target.value)}
                           placeholder="v4"
@@ -2254,7 +1846,7 @@ function DeleteIssueDialog({
   return (
     <Backdrop isOpen={Boolean(issue)} onOpenChange={(v) => (!v ? onClose() : null)}>
       <Modal>
-        <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]">
+        <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none sm:w-[min(520px,calc(100vw-2rem))] max-sm:max-w-[calc(100%-1.5rem)]">
           <h3 className="text-base font-semibold text-gray-900">
             Delete {issue.type === "epic" ? "epic" : "issue"}?
           </h3>
@@ -2292,6 +1884,157 @@ type CreateDefaults = {
   parentId?: number | null;
 };
 
+function githubErrorMessage(error: unknown) {
+  const raw = error instanceof Error ? error.message : "Could not load GitHub issues";
+  try {
+    const parsed = JSON.parse(raw) as { detail?: unknown };
+    if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail;
+  } catch {
+    /* keep raw */
+  }
+  return raw;
+}
+
+function GitHubAutoloadPicker({
+  projectId,
+  repoName,
+  selectedNumber,
+  onSelect,
+  onClear,
+}: {
+  projectId: number;
+  repoName?: string | null;
+  selectedNumber: number | null;
+  onSelect: (issue: GitHubIssue) => void;
+  onClear: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const issuesQuery = useQuery({
+    queryKey: ["project-github-issues", projectId, "all"],
+    queryFn: () =>
+      api.get<GitHubIssueList>(`/projects/${projectId}/issues/from-github?state=all&per_page=50`),
+    enabled: open,
+    staleTime: 30_000,
+  });
+  const items = (issuesQuery.data?.items ?? []).filter((item) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return (
+      item.title.toLowerCase().includes(needle) ||
+      String(item.number).includes(needle) ||
+      item.labels.some((label) => label.toLowerCase().includes(needle))
+    );
+  });
+  const repo = issuesQuery.data?.repository_full_name || repoName;
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-gray-50/70 p-2">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 shadow-sm ring-1 ring-gray-200 transition hover:text-primary"
+        >
+          <Github className="h-3.5 w-3.5" />
+          Autoload from GitHub
+          <ChevronDown className={cn("h-3 w-3 text-gray-400 transition", open && "rotate-180")} />
+        </button>
+        {selectedNumber ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+            #{selectedNumber}
+            <button type="button" onClick={onClear} className="rounded-full p-0.5 hover:bg-white/70" aria-label="Clear GitHub issue">
+              <X className="h-2.5 w-2.5" />
+            </button>
+          </span>
+        ) : null}
+      </div>
+      {open ? (
+        <div className="mt-2 overflow-hidden rounded-lg border border-gray-200 bg-white">
+          <div className="flex items-center gap-2 border-b border-gray-100 px-2.5 py-1.5">
+            <Search className="h-3.5 w-3.5 text-gray-400" />
+            <NativeInput bare
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={repo ? `Search ${repo} issues` : "Search GitHub issues"}
+              className="h-7 w-full bg-transparent text-xs outline-none placeholder:text-gray-400"
+            />
+          </div>
+          <div className="max-h-48 overflow-y-auto">
+            {issuesQuery.isLoading ? (
+              <p className="px-3 py-4 text-center text-xs text-gray-400">Loading GitHub issues…</p>
+            ) : issuesQuery.isError ? (
+              <div className="space-y-2 px-3 py-3 text-xs text-rose-700">
+                <p className="font-medium">{githubErrorMessage(issuesQuery.error)}</p>
+                <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-5 text-gray-600">
+                  <li>Open the Chronos GitHub App → Permissions & events</li>
+                  <li>Set Repository permissions → Issues → Read-only, then save</li>
+                  <li>Accept the new permission on the installation (GitHub → Settings → Applications)</li>
+                  <li>Click Autoload again</li>
+                </ol>
+              </div>
+            ) : items.length === 0 ? (
+              <p className="px-3 py-4 text-center text-xs text-gray-400">No GitHub issues found</p>
+            ) : (
+              items.map((item) => {
+                const selected = selectedNumber === item.number;
+                return (
+                  <button
+                    key={item.number}
+                    type="button"
+                    disabled={item.imported}
+                    onClick={() => {
+                      onSelect(item);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      "flex w-full items-start gap-2 px-3 py-2 text-left transition",
+                      item.imported
+                        ? "cursor-not-allowed bg-gray-50 text-gray-400"
+                        : selected
+                          ? "bg-primary/5"
+                          : "hover:bg-gray-50",
+                    )}
+                  >
+                    <span className="mt-0.5 font-mono text-[10px] font-semibold text-gray-400">
+                      #{item.number}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-gray-800">{item.title}</span>
+                      <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                        <span
+                          className={cn(
+                            "rounded px-1 py-px text-[10px] font-semibold uppercase tracking-wide",
+                            item.state === "closed"
+                              ? "bg-violet-50 text-violet-700"
+                              : "bg-emerald-50 text-emerald-700",
+                          )}
+                        >
+                          {item.state === "closed" ? "Closed" : "Open"}
+                        </span>
+                        {item.imported ? (
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-600">
+                            Already in Chronos
+                          </span>
+                        ) : null}
+                        {item.labels.slice(0, 3).map((label) => (
+                          <span key={label} className="rounded bg-gray-100 px-1 py-px text-[10px] text-gray-500">
+                            {label}
+                          </span>
+                        ))}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function CreateIssueDialog({
   open,
   onClose,
@@ -2300,6 +2043,8 @@ function CreateIssueDialog({
   sprints,
   epics,
   stories,
+  hasGithub = false,
+  githubRepoName = null,
   defaults,
   onCreated,
   nonModal = false,
@@ -2312,12 +2057,15 @@ function CreateIssueDialog({
   sprints: Sprint[];
   epics: Issue[];
   stories: Issue[];
+  hasGithub?: boolean;
+  githubRepoName?: string | null;
   defaults: CreateDefaults;
   onCreated: () => void;
   /** When true, skip focus/pointer trap so external UI (e.g. tour tooltips) stays clickable. */
   nonModal?: boolean;
   tourDemoRef?: MutableRefObject<CreateIssueTourDemo | null>;
 }) {
+  const queryClient = useQueryClient();
   const [type, setType] = useState<IssueType>(defaults.type ?? "task");
   const [title, setTitle] = useState("");
   const [parentId, setParentId] = useState<number | null>(defaults.parentId ?? null);
@@ -2337,11 +2085,13 @@ function CreateIssueDialog({
   const [startDate, setStartDate] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string | null>(null);
   const [description, setDescription] = useState("");
+  const [githubIssueNumber, setGithubIssueNumber] = useState<number | null>(null);
+  const [githubIssueUrl, setGithubIssueUrl] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [epicColor, setEpicColor] = useState(EPIC_COLORS[0]);
   const [demoTyping, setDemoTyping] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
-  const descRef = useRef<HTMLTextAreaElement>(null);
+  const descRef = useRef<HTMLDivElement>(null);
   const typeGen = useRef(0);
   const membersRef = useRef(members);
   membersRef.current = members;
@@ -2383,6 +2133,8 @@ function CreateIssueDialog({
     setStartDate(null);
     setDueDate(null);
     setDescription("");
+    setGithubIssueNumber(null);
+    setGithubIssueUrl(null);
     setAttachments([]);
     setEpicColor(EPIC_COLORS[0]);
     setDemoTyping(false);
@@ -2443,6 +2195,8 @@ function CreateIssueDialog({
       epic_color: string | null;
       start_date: string | null;
       due_date: string | null;
+      github_issue_number?: number | null;
+      github_issue_url?: string | null;
     }) => {
       const body = payload ?? {
         title: title.trim(),
@@ -2473,6 +2227,8 @@ function CreateIssueDialog({
         epic_color: type === "epic" ? epicColor : null,
         start_date: startDate,
         due_date: dueDate,
+        github_issue_number: githubIssueNumber,
+        github_issue_url: githubIssueUrl,
       };
       const issue = await api.post<Issue>(`/projects/${projectId}/issues`, body);
       const pending = body.type === "task" || body.type === "bug" ? attachments : [];
@@ -2498,6 +2254,7 @@ function CreateIssueDialog({
       } else {
         toast.success(result.attached ? "Issue created with attachments" : "Issue created");
       }
+      void queryClient.invalidateQueries({ queryKey: ["project-github-issues", projectId] });
       onCreated();
       onClose();
     },
@@ -2665,19 +2422,10 @@ function CreateIssueDialog({
 
   if (!open) return null;
 
-  const typeAccent =
-    type === "epic"
-      ? epicColor
-      : type === "story"
-        ? "#10B981"
-        : type === "bug"
-          ? "#F43F5E"
-          : "#0EA5E9";
-
   const form = (
         <div
           className={cn(
-            "flex max-h-[min(92vh,820px)] w-full max-w-none flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]",
+            "flex max-h-[min(92vh,820px)] w-full max-w-none flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl outline-none sm:w-[min(720px,calc(100vw-2rem))] max-sm:max-w-[calc(100%-1.5rem)]",
             nonModal
               ? "fixed left-1/2 top-1/2 z-[60] -translate-x-1/2 -translate-y-1/2"
               : "fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2",
@@ -2686,7 +2434,6 @@ function CreateIssueDialog({
           aria-modal={!nonModal}
           data-tour-dialog="create-issue"
         >
-          <div className="h-1 shrink-0" style={{ backgroundColor: typeAccent }} />
           <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3.5">
             <div>
               <h2 className="text-base font-semibold text-gray-900">Create issue</h2>
@@ -2701,46 +2448,55 @@ function CreateIssueDialog({
                       : "Defect under story or epic"}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <IconButton icon="pi pi-times" label="Close" onClick={onClose} />
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
             <div data-tour="issues-create-type">
-              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+              <p className="ui-label mb-1.5">
                 Type
               </p>
-              <div className="grid grid-cols-4 gap-1.5">
-                {TYPE_META.map((item) => (
-                  <button
-                    key={item.type}
-                    type="button"
-                    data-tour-type={item.type}
-                    onClick={() => setType(item.type)}
-                    className={cn(
-                      "inline-flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-xs font-semibold transition",
-                      type === item.type
-                        ? item.activeClass
-                        : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50",
-                    )}
-                  >
+              <SelectButton
+                className="ui-segmented ui-segmented-block"
+                value={type}
+                allowEmpty={false}
+                options={TYPE_META}
+                optionLabel="label"
+                optionValue="type"
+                itemTemplate={(item: (typeof TYPE_META)[number]) => (
+                  <span data-tour-type={item.type} className="inline-flex items-center gap-1.5">
                     <TypeIcon type={item.type} />
                     {item.label}
-                  </button>
-                ))}
-              </div>
+                  </span>
+                )}
+                onChange={(event) => event.value && setType(event.value)}
+              />
             </div>
 
+            {hasGithub ? (
+              <GitHubAutoloadPicker
+                projectId={projectId}
+                repoName={githubRepoName}
+                selectedNumber={githubIssueNumber}
+                onSelect={(item) => {
+                  setTitle(item.title);
+                  setDescription(item.body ?? "");
+                  setLabels(item.labels);
+                  setGithubIssueNumber(item.number);
+                  setGithubIssueUrl(item.html_url);
+                }}
+                onClear={() => {
+                  setGithubIssueNumber(null);
+                  setGithubIssueUrl(null);
+                }}
+              />
+            ) : null}
+
             <div data-tour="issues-create-title">
-              <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+              <label className="ui-label mb-1.5 block">
                 Title <span className="text-rose-500">*</span>
               </label>
-              <input
+              <NativeInput
                 ref={titleRef}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
@@ -2755,7 +2511,7 @@ function CreateIssueDialog({
 
             {type === "epic" ? (
               <div data-tour="issues-create-color">
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   Epic color
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -2766,8 +2522,8 @@ function CreateIssueDialog({
                       data-tour-color={color}
                       onClick={() => setEpicColor(color)}
                       className={cn(
-                        "h-7 w-7 rounded-full ring-offset-2 transition",
-                        epicColor === color ? "ring-2 ring-primary" : "hover:scale-105",
+                        "h-6 w-6 rounded ring-offset-2",
+                        epicColor === color ? "ring-2 ring-gray-800" : "hover:opacity-80",
                       )}
                       style={{ backgroundColor: color }}
                       aria-label={`Color ${color}`}
@@ -2777,7 +2533,7 @@ function CreateIssueDialog({
               </div>
             ) : type === "story" ? (
               <div data-tour="issues-create-parent" data-has-epics={epics.length > 0 ? "true" : "false"}>
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   Parent epic
                 </p>
                 {epics.length > 0 ? (
@@ -2800,7 +2556,7 @@ function CreateIssueDialog({
               </div>
             ) : type === "task" ? (
               <div data-tour="issues-create-parent">
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   Parent story <span className="text-rose-500">*</span>
                 </p>
                 {stories.length > 0 ? (
@@ -2819,7 +2575,7 @@ function CreateIssueDialog({
             ) : (
               <div className="space-y-3" data-tour="issues-create-parent">
                 <div>
-                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  <p className="ui-label mb-1.5">
                     Parent story
                   </p>
                   {stories.length > 0 ? (
@@ -2840,7 +2596,7 @@ function CreateIssueDialog({
                 </div>
                 {!parentStoryId ? (
                   <div>
-                    <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    <p className="ui-label mb-1.5">
                       Or parent epic <span className="text-rose-500">*</span>
                     </p>
                     {epics.length > 0 ? (
@@ -2858,10 +2614,10 @@ function CreateIssueDialog({
 
             {type === "task" || type === "bug" ? (
               <div data-tour="issues-create-sprint">
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   Sprint
                 </p>
-                <select
+                <NativeSelect
                   value={sprintId ?? ""}
                   onChange={(e) => setSprintId(e.target.value ? Number(e.target.value) : null)}
                   className="h-10 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm"
@@ -2874,13 +2630,13 @@ function CreateIssueDialog({
                         {s.name}
                       </option>
                     ))}
-                </select>
+                </NativeSelect>
               </div>
             ) : null}
 
             <div className="grid grid-cols-2 gap-3">
               <div data-tour="issues-create-assignee">
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   {type === "task" || type === "bug" ? (
                     <>
                       Assignees <span className="text-rose-500">*</span>
@@ -2892,7 +2648,7 @@ function CreateIssueDialog({
                 <MemberSelect members={members} value={assigneeIds} onChange={setAssigneeIds} />
               </div>
               <div data-tour="issues-create-priority">
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   Priority
                 </p>
                 <PillSelect
@@ -2907,7 +2663,7 @@ function CreateIssueDialog({
                   renderValue={(p) => (
                     <span className="inline-flex items-center gap-2.5">
                       <PriorityBadge priority={p} large />
-                      <span className="text-sm font-medium text-gray-700">{PRIORITY_META[p].hint}</span>
+                      <span className="text-[13px] text-gray-700">{PRIORITY_META[p].hint}</span>
                     </span>
                   )}
                 />
@@ -2916,10 +2672,10 @@ function CreateIssueDialog({
 
             {type === "story" ? (
               <div data-tour="issues-create-points">
-                <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <label className="ui-label mb-1.5 block">
                   Story points
                 </label>
-                <input
+                <NativeInput
                   type="number"
                   min={0}
                   max={100}
@@ -2933,10 +2689,10 @@ function CreateIssueDialog({
 
             {type === "task" ? (
               <div>
-                <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <label className="ui-label mb-1.5 block">
                   Estimate (days)
                 </label>
-                <input
+                <NativeInput
                   type="number"
                   min={0}
                   max={365}
@@ -2951,7 +2707,7 @@ function CreateIssueDialog({
 
             {type === "bug" ? (
               <div>
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                <p className="ui-label mb-1.5">
                   Severity
                 </p>
                 <PillSelect
@@ -2970,10 +2726,10 @@ function CreateIssueDialog({
             {type === "bug" ? (
               <>
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  <label className="ui-label mb-1.5 block">
                     Environment
                   </label>
-                  <input
+                  <NativeInput
                     value={environment}
                     onChange={(e) => setEnvironment(e.target.value)}
                     className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
@@ -2981,10 +2737,10 @@ function CreateIssueDialog({
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  <label className="ui-label mb-1.5 block">
                     Steps to reproduce
                   </label>
-                  <textarea
+                  <NativeTextarea
                     value={stepsToReproduce}
                     onChange={(e) => setStepsToReproduce(e.target.value)}
                     rows={3}
@@ -2993,10 +2749,10 @@ function CreateIssueDialog({
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    <label className="ui-label mb-1.5 block">
                       Expected result
                     </label>
-                    <textarea
+                    <NativeTextarea
                       value={expectedResult}
                       onChange={(e) => setExpectedResult(e.target.value)}
                       rows={3}
@@ -3004,10 +2760,10 @@ function CreateIssueDialog({
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                    <label className="ui-label mb-1.5 block">
                       Actual result
                     </label>
-                    <textarea
+                    <NativeTextarea
                       value={actualResult}
                       onChange={(e) => setActualResult(e.target.value)}
                       rows={3}
@@ -3019,7 +2775,7 @@ function CreateIssueDialog({
             ) : null}
 
             <div data-tour="issues-create-labels">
-              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+              <p className="ui-label mb-1.5">
                 Labels
               </p>
               <LabelsInput value={labels} onChange={setLabels} />
@@ -3039,25 +2795,23 @@ function CreateIssueDialog({
             ) : null}
 
             <div data-tour="issues-create-description">
-              <label className="mb-1.5 block text-[11px] font-medium uppercase tracking-wide text-gray-400">
+              <label className="ui-label mb-1.5 block">
                 Description
               </label>
-              <textarea
+              <FormattedTextarea
                 ref={descRef}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={setDescription}
                 rows={4}
-                className={cn(
-                  "w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none hover:border-gray-300 focus:border-gray-400",
-                  demoTyping && "tour-demo-typing border-primary ring-2 ring-primary/25",
-                )}
-                placeholder="Optional details…"
-                readOnly={demoTyping}
+                emoji={false}
+                className={cn(demoTyping && "tour-demo-typing")}
+                placeholder="Add a description"
+                disabled={demoTyping}
               />
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-gray-100 px-5 py-3">
+          <div className="flex justify-end gap-2 border-t border-gray-200 bg-[var(--ui-subtle)] px-5 py-3">
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
@@ -3216,19 +2970,10 @@ function IssueDetailDrawer({
     onError: (error: Error) => toast.error(error.message),
   });
 
-  function Section({ title, children }: { title: string; children: ReactNode }) {
-    return (
-      <section className="space-y-3">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{title}</h3>
-        {children}
-      </section>
-    );
-  }
-
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-[rgba(15,28,46,0.45)]" onClick={onClose}>
       <aside
-        className="flex h-full w-full max-w-none flex-col bg-white shadow-2xl sm:w-1/2"
+        className="flex h-full w-full max-w-none flex-col bg-white shadow-2xl sm:w-[min(760px,90vw)]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
@@ -3236,6 +2981,7 @@ function IssueDetailDrawer({
         <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-gray-500">
             {issue ? <TypeIcon type={issue.type} /> : null}
+            {issue ? <span className="font-mono text-xs text-gray-600">{issue.key}</span> : null}
             {issue && issue.type !== "epic" ? (
               <IssueContextBadges
                 issue={issue}
@@ -3247,32 +2993,12 @@ function IssueDetailDrawer({
           </div>
           <div className="flex items-center gap-1">
             {issue && issue.type === "epic" && onTagEpic ? (
-              <button
-                type="button"
-                title="Tag release"
-                onClick={() => onTagEpic(issue)}
-                className="rounded-md p-1.5 text-gray-400 hover:bg-violet-50 hover:text-violet-700"
-              >
-                <Tag className="h-4 w-4" />
-              </button>
+              <IconButton icon="pi pi-tag" label="Tag release" onClick={() => onTagEpic(issue)} />
             ) : null}
             {issue && canManage ? (
-              <button
-                type="button"
-                title="Delete"
-                onClick={() => setConfirmDelete(true)}
-                className="rounded-md p-1.5 text-gray-400 hover:bg-rose-50 hover:text-rose-600"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <IconButton icon="pi pi-trash" label="Delete" danger onClick={() => setConfirmDelete(true)} />
             ) : null}
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded p-1.5 text-gray-400 hover:bg-gray-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <IconButton icon="pi pi-times" label="Close" onClick={onClose} />
           </div>
         </div>
         {query.isLoading || !issue ? (
@@ -3280,7 +3006,7 @@ function IssueDetailDrawer({
         ) : (
           <>
           <div className="flex-1 space-y-6 overflow-y-auto px-5 py-4">
-            <input
+            <NativeInput bare
               defaultValue={issue.title}
               key={`title-${issue.id}-${issue.updated_at ?? issue.id}`}
               className="w-full border-0 text-lg font-semibold text-gray-900 outline-none focus:ring-0"
@@ -3290,27 +3016,22 @@ function IssueDetailDrawer({
               }}
             />
 
-            <Section title="Classification">
-              <div className="rounded-lg border border-gray-100 bg-gray-50/80 px-3 py-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
-                  Reference ID
-                </p>
-                <p className="font-mono text-xs text-gray-600">{issue.key}</p>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
+            <DrawerSection title="Classification">
+              {issue.github_issue_url ? (
+                <a href={issue.github_issue_url} target="_blank" rel="noreferrer" className="ui-link inline-flex items-center gap-1.5 text-xs">
+                  <i className="pi pi-github text-xs" aria-hidden />
+                  GitHub #{issue.github_issue_number}
+                </a>
+              ) : null}
+              <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <p className="mb-1 text-[11px] text-gray-400">Type</p>
+                  <p className="ui-label mb-1.5">Type</p>
                   <PillSelect
                     value={issue.type}
                     options={TYPE_META.map((t) => ({ value: t.type, label: t.label }))}
                     onChange={(type) => saveField({ type })}
                     renderValue={(t) => (
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold",
-                          TYPE_META.find((m) => m.type === t)?.activeClass,
-                        )}
-                      >
+                      <span className="inline-flex items-center gap-2">
                         <TypeIcon type={t} />
                         {TYPE_META.find((m) => m.type === t)?.label}
                       </span>
@@ -3318,7 +3039,7 @@ function IssueDetailDrawer({
                   />
                 </div>
                 <div>
-                  <p className="mb-1 text-[11px] text-gray-400">Status</p>
+                  <p className="ui-label mb-1.5">Status</p>
                   <PillSelect
                     value={issue.status}
                     options={BOARD_COLUMNS.filter((c) => {
@@ -3327,20 +3048,11 @@ function IssueDetailDrawer({
                       return c.status !== "done";
                     }).map((c) => ({ value: c.status, label: c.label }))}
                     onChange={(status) => saveField({ status })}
-                    renderValue={(s) => (
-                      <span
-                        className={cn(
-                          "inline-flex rounded-md px-2 py-1 text-xs font-semibold",
-                          statusMeta(s).className,
-                        )}
-                      >
-                        {statusMeta(s).label}
-                      </span>
-                    )}
+                    renderValue={(s) => <IssueStatusPill status={s} />}
                   />
                 </div>
                 <div>
-                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                  <p className="ui-label mb-1.5">
                     Priority
                   </p>
                   <PillSelect
@@ -3355,7 +3067,7 @@ function IssueDetailDrawer({
                     renderValue={(p) => (
                       <span className="inline-flex items-center gap-2.5">
                         <PriorityBadge priority={p} large />
-                        <span className="text-sm font-medium text-gray-700">{PRIORITY_META[p].hint}</span>
+                        <span className="text-[13px] text-gray-700">{PRIORITY_META[p].hint}</span>
                       </span>
                     )}
                   />
@@ -3363,7 +3075,7 @@ function IssueDetailDrawer({
               </div>
               {issue.type === "bug" ? (
                 <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">Severity</p>
+                  <p className="ui-label mb-1.5">Severity</p>
                   <PillSelect
                     block
                     value={issue.severity ?? "medium"}
@@ -3379,7 +3091,7 @@ function IssueDetailDrawer({
               ) : null}
               {issue.type === "epic" ? (
                 <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">Epic color</p>
+                  <p className="ui-label mb-1.5">Epic color</p>
                   <div className="flex flex-wrap gap-2">
                     {EPIC_COLORS.map((color) => (
                       <button
@@ -3387,9 +3099,9 @@ function IssueDetailDrawer({
                         type="button"
                         onClick={() => saveField({ epic_color: color })}
                         className={cn(
-                          "h-7 w-7 rounded-full ring-offset-2",
+                          "h-6 w-6 rounded ring-offset-2",
                           (issue.epic_color || EPIC_COLORS[0]) === color
-                            ? "ring-2 ring-primary"
+                            ? "ring-2 ring-gray-800"
                             : "",
                         )}
                         style={{ backgroundColor: color }}
@@ -3398,12 +3110,12 @@ function IssueDetailDrawer({
                   </div>
                 </div>
               ) : null}
-            </Section>
+            </DrawerSection>
 
-            <Section title="People">
+            <DrawerSection title="People">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">
+                  <p className="ui-label mb-1.5">
                     {issue.type === "task" || issue.type === "bug" ? "Assignees" : "Owners"}
                   </p>
                   <MemberSelect
@@ -3423,26 +3135,27 @@ function IssueDetailDrawer({
                   />
                 </div>
                 <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">Reporter</p>
-                  <div className="flex h-10 items-center gap-2 rounded-lg border border-gray-100 bg-gray-50 px-2.5 text-sm text-gray-600">
+                  <p className="ui-label mb-1.5">Reporter</p>
+                  <div className="flex h-[34px] items-center gap-2 rounded border border-gray-200 bg-gray-50 px-2.5 text-[13px] text-gray-600">
                     <UserAvatar name={issue.reporter_name || "User"} userId={issue.reporter_id} size="sm" />
                     <span className="truncate">{issue.reporter_name || "—"}</span>
                   </div>
                 </div>
               </div>
-            </Section>
+            </DrawerSection>
 
-            <Section title="Details">
+            <DrawerSection title="Details">
               <div>
-                <p className="mb-1.5 text-[11px] text-gray-400">Description</p>
-                <textarea
+                <p className="ui-label mb-1.5">Description</p>
+                <FormattedTextarea
                   defaultValue={issue.description ?? ""}
                   key={`desc-${issue.id}`}
-                  rows={4}
-                  className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm"
-                  onBlur={(e) => {
-                    if (e.target.value !== (issue.description ?? "")) {
-                      saveField({ description: e.target.value });
+                  rows={5}
+                  emoji={false}
+                  placeholder="Add a description"
+                  onCommit={(value) => {
+                    if (value !== (issue.description ?? "")) {
+                      saveField({ description: value });
                     }
                   }}
                 />
@@ -3450,8 +3163,8 @@ function IssueDetailDrawer({
               {issue.type === "bug" ? (
                 <>
                   <div>
-                    <p className="mb-1.5 text-[11px] text-gray-400">Environment</p>
-                    <input
+                    <p className="ui-label mb-1.5">Environment</p>
+                    <NativeInput
                       defaultValue={issue.environment ?? ""}
                       key={`env-${issue.id}-${issue.environment ?? ""}`}
                       className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
@@ -3465,8 +3178,8 @@ function IssueDetailDrawer({
                     />
                   </div>
                   <div>
-                    <p className="mb-1.5 text-[11px] text-gray-400">Steps to reproduce</p>
-                    <textarea
+                    <p className="ui-label mb-1.5">Steps to reproduce</p>
+                    <NativeTextarea
                       defaultValue={issue.steps_to_reproduce ?? ""}
                       key={`repro-${issue.id}`}
                       rows={4}
@@ -3482,8 +3195,8 @@ function IssueDetailDrawer({
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <p className="mb-1.5 text-[11px] text-gray-400">Expected result</p>
-                      <textarea
+                      <p className="ui-label mb-1.5">Expected result</p>
+                      <NativeTextarea
                         defaultValue={issue.expected_result ?? ""}
                         key={`expected-${issue.id}`}
                         rows={3}
@@ -3497,8 +3210,8 @@ function IssueDetailDrawer({
                       />
                     </div>
                     <div>
-                      <p className="mb-1.5 text-[11px] text-gray-400">Actual result</p>
-                      <textarea
+                      <p className="ui-label mb-1.5">Actual result</p>
+                      <NativeTextarea
                         defaultValue={issue.actual_result ?? ""}
                         key={`actual-${issue.id}`}
                         rows={3}
@@ -3523,7 +3236,7 @@ function IssueDetailDrawer({
                 />
               ) : null}
               <div>
-                <p className="mb-1.5 text-[11px] text-gray-400">Labels</p>
+                <p className="ui-label mb-1.5">Labels</p>
                 <LabelsInput
                   value={labels}
                   onChange={(next) => {
@@ -3534,7 +3247,7 @@ function IssueDetailDrawer({
               </div>
               {issue.children && issue.children.length > 0 ? (
                 <div>
-                  <p className="mb-1.5 text-[11px] text-gray-400">Children</p>
+                  <p className="ui-label mb-1.5">Children</p>
                   <div className="space-y-1 rounded-lg border border-gray-100">
                     {issue.children.map((child) => (
                       <div key={child.id} className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -3545,15 +3258,15 @@ function IssueDetailDrawer({
                   </div>
                 </div>
               ) : null}
-            </Section>
+            </DrawerSection>
 
-            <Section title="Planning">
+            <DrawerSection title="Planning">
               <div className="space-y-3">
                 {issue.type !== "epic" ? (
                   <>
                     <div>
-                      <p className="mb-1.5 text-[11px] text-gray-400">Sprint</p>
-                      <select
+                      <p className="ui-label mb-1.5">Sprint</p>
+                      <NativeSelect
                         value={issue.sprint_id ?? ""}
                         onChange={(e) => {
                           const raw = e.target.value;
@@ -3570,11 +3283,11 @@ function IssueDetailDrawer({
                               {s.name}
                             </option>
                           ))}
-                      </select>
+                      </NativeSelect>
                     </div>
                     {issue.type === "story" ? (
                       <div>
-                        <p className="mb-1.5 text-[11px] text-gray-400">Parent epic</p>
+                        <p className="ui-label mb-1.5">Parent epic</p>
                         <EpicSelect
                           epics={epics.filter((e) => e.id !== issue.id)}
                           value={
@@ -3592,7 +3305,7 @@ function IssueDetailDrawer({
                     ) : issue.type === "task" || issue.type === "bug" ? (
                       <>
                         <div>
-                          <p className="mb-1.5 text-[11px] text-gray-400">Parent story</p>
+                          <p className="ui-label mb-1.5">Parent story</p>
                           <StorySelect
                             stories={stories.filter((s) => s.id !== issue.id)}
                             epics={epics}
@@ -3619,13 +3332,13 @@ function IssueDetailDrawer({
                           />
                         </div>
                         <div>
-                          <p className="mb-1.5 text-[11px] text-gray-400">
+                          <p className="ui-label mb-1.5">
                             {issue.parent_id && stories.some((s) => s.id === issue.parent_id)
                               ? "Epic (via story)"
                               : "Or parent epic directly"}
                           </p>
                           {issue.parent_id && stories.some((s) => s.id === issue.parent_id) ? (
-                            <div className="flex h-10 items-center gap-2 rounded-lg border border-gray-100 bg-gray-50 px-3 text-sm text-gray-600">
+                            <div className="flex h-[34px] items-center gap-2 rounded border border-gray-200 bg-gray-50 px-3 text-[13px] text-gray-600">
                               <TypeIcon type="epic" />
                               <span className="truncate">
                                 {(() => {
@@ -3660,8 +3373,8 @@ function IssueDetailDrawer({
                 ) : null}
                 {(issue.type === "story" || issue.type === "task") && (
                   <div>
-                    <p className="mb-1.5 text-[11px] text-gray-400">Story points</p>
-                    <input
+                    <p className="ui-label mb-1.5">Story points</p>
+                    <NativeInput
                       type="number"
                       defaultValue={issue.story_points ?? ""}
                       className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
@@ -3687,7 +3400,7 @@ function IssueDetailDrawer({
                   />
                 </div>
               </div>
-            </Section>
+            </DrawerSection>
 
             <IssueDevelopmentActivity
               projectId={projectId}
@@ -3707,25 +3420,25 @@ function IssueDetailDrawer({
               }
             />
 
-            <Section title="Activity">
+            <DrawerSection title="Activity">
               {(issue.comments ?? []).length === 0 ? (
                 <p className="text-sm text-gray-400">No comments yet.</p>
               ) : (
                 <div className="space-y-2">
                   {(issue.comments ?? []).map((c) => (
-                    <div key={c.id} className="rounded-lg bg-gray-50 px-3 py-2 text-sm">
+                    <div key={c.id} className="rounded border border-gray-200 px-3 py-2 text-sm">
                       <p className="text-xs font-medium text-gray-700">
                         {c.author_name ?? "User"} · {new Date(c.created_at).toLocaleString()}
                       </p>
-                      <p className="mt-1 whitespace-pre-wrap text-gray-800">{c.body}</p>
+                      <div className="mt-1 text-[13px] text-gray-800"><FormatChatMessage text={c.body} /></div>
                     </div>
                   ))}
                 </div>
               )}
-            </Section>
+            </DrawerSection>
           </div>
           <form
-            className="flex shrink-0 gap-2 border-t border-gray-100 bg-white px-5 py-3"
+            className="flex shrink-0 gap-2 border-t border-gray-200 bg-[var(--ui-subtle)] px-5 py-3"
             onSubmit={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -3733,28 +3446,20 @@ function IssueDetailDrawer({
               commentMutation.mutate();
             }}
           >
-            <textarea
+            <FormattedTextarea
               value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && comment.trim()) {
-                  e.preventDefault();
-                  commentMutation.mutate();
-                }
+              onChange={setComment}
+              onSubmitShortcut={() => {
+                if (comment.trim() && !commentMutation.isPending) commentMutation.mutate();
               }}
-              onPointerDown={(e) => e.stopPropagation()}
-              placeholder="Add a comment…"
+              placeholder="Add a comment"
               rows={2}
-              className="min-w-0 flex-1 resize-none rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
+              compact
+              className="flex-1"
             />
-            <button
-              type="submit"
-              disabled={!comment.trim() || commentMutation.isPending}
-              className="inline-flex h-9 shrink-0 self-end items-center rounded-lg bg-primary px-3 text-sm font-medium text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {commentMutation.isPending ? "Posting…" : "Post"}
-            </button>
+            <Button type="submit" className="shrink-0 self-end" disabled={!comment.trim()} loading={commentMutation.isPending}>
+              Post
+            </Button>
           </form>
           </>
         )}
@@ -3974,12 +3679,12 @@ function SprintHeader({
       {editOpen ? (
         <Backdrop isOpen={editOpen} onOpenChange={(v) => (!v ? setEditOpen(false) : null)}>
           <Modal>
-            <div className="fixed left-1/2 top-1/2 max-h-[min(92vh,820px)] w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]">
+            <div className="fixed left-1/2 top-1/2 max-h-[min(92vh,820px)] w-full max-w-none -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none sm:w-[min(520px,calc(100vw-2rem))] max-sm:max-w-[calc(100%-1.5rem)]">
               <h3 className="text-base font-semibold text-gray-900">Edit sprint</h3>
               <div className="mt-4 space-y-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-gray-600">Name</label>
-                  <input
+                  <NativeInput
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     className="h-10 w-full rounded-lg border border-gray-200 px-3 text-sm"
@@ -3987,7 +3692,7 @@ function SprintHeader({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-gray-600">Goal</label>
-                  <input
+                  <NativeInput
                     value={goal}
                     onChange={(e) => setGoal(e.target.value)}
                     placeholder="Sprint goal (optional)"
@@ -4018,7 +3723,7 @@ function SprintHeader({
       {confirmDelete ? (
         <Backdrop isOpen={confirmDelete} onOpenChange={(v) => (!v ? setConfirmDelete(false) : null)}>
           <Modal>
-            <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none sm:w-1/2 max-sm:max-w-[calc(100%-1.5rem)]">
+            <div className="fixed left-1/2 top-1/2 w-full max-w-none -translate-x-1/2 -translate-y-1/2 rounded-xl border border-gray-200 bg-white p-5 shadow-xl outline-none sm:w-[min(520px,calc(100vw-2rem))] max-sm:max-w-[calc(100%-1.5rem)]">
               <h3 className="text-base font-semibold text-gray-900">Delete sprint?</h3>
               <p className="mt-2 text-sm text-gray-600">
                 Issues in <strong>{sprint.name}</strong> will move back to the Backlog. This cannot be
@@ -4050,6 +3755,8 @@ function BacklogView({
   sprints,
   members,
   canManage = true,
+  hasGithub = false,
+  githubRepoName = null,
   onOpen,
   onTagEpic,
   onRefresh,
@@ -4061,6 +3768,8 @@ function BacklogView({
   sprints: Sprint[];
   members: ProjectMember[];
   canManage?: boolean;
+  hasGithub?: boolean;
+  githubRepoName?: string | null;
   onOpen: (id: number) => void;
   onTagEpic?: (epic: Issue) => void;
   onRefresh: () => void;
@@ -4445,42 +4154,25 @@ function BacklogView({
         onDragCancel={() => setActiveId(null)}
       >
         <div className="space-y-4">
-          <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
-            <button
-              type="button"
-              data-tour="issues-backlog-epics"
-              onClick={() => setBacklogSubView("epics")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                backlogSubView === "epics"
-                  ? "bg-white text-violet-700 shadow-sm"
-                  : "text-gray-500 hover:text-gray-800",
-              )}
-            >
-              <Zap className="h-4 w-4" />
-              Epics
-              <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700">
-                {epics.length}
+          <SelectButton
+            className="ui-segmented"
+            value={backlogSubView}
+            allowEmpty={false}
+            options={[
+              { id: "epics", label: "Epics", icon: "pi pi-bolt", count: epics.length },
+              { id: "sprints", label: "Sprints", icon: "pi pi-th-large", count: openSprints.length },
+            ]}
+            optionLabel="label"
+            optionValue="id"
+            itemTemplate={(item: { id: string; label: string; icon: string; count: number }) => (
+              <span data-tour={`issues-backlog-${item.id}`} className="inline-flex items-center gap-2">
+                <i className={cn(item.icon, "text-xs")} aria-hidden />
+                {item.label}
+                <span className="ui-count">{item.count}</span>
               </span>
-            </button>
-            <button
-              type="button"
-              data-tour="issues-backlog-sprints"
-              onClick={() => setBacklogSubView("sprints")}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                backlogSubView === "sprints"
-                  ? "bg-white text-indigo-700 shadow-sm"
-                  : "text-gray-500 hover:text-gray-800",
-              )}
-            >
-              <Columns3 className="h-4 w-4" />
-              Sprints
-              <span className="rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                {openSprints.length}
-              </span>
-            </button>
-          </div>
+            )}
+            onChange={(event) => event.value && setBacklogSubView(event.value)}
+          />
 
           {backlogSubView === "epics" ? (
           <section className="overflow-hidden rounded-xl border border-gray-200 bg-white">
@@ -4724,7 +4416,7 @@ function BacklogView({
               </span>
               <label className="flex items-center gap-2 text-sm text-gray-600">
                 Move to
-                <select
+                <NativeSelect
                   disabled={bulkMovePending}
                   defaultValue=""
                   className="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-sm"
@@ -4744,7 +4436,7 @@ function BacklogView({
                       {sprint.name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </label>
               <Button
                 type="button"
@@ -4983,6 +4675,8 @@ function BacklogView({
         sprints={sprints}
         epics={epics}
         stories={stories}
+        hasGithub={hasGithub}
+        githubRepoName={githubRepoName}
         defaults={createDefaults}
         onCreated={onRefresh}
         nonModal={tourActive}
@@ -5267,7 +4961,7 @@ function BoardViewFixed({
   return (
     <div className="kanban-board">
       <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 shadow-sm">
-        <select
+        <NativeSelect
           value={resolvedSprintId == null ? "backlog" : String(resolvedSprintId)}
           onChange={(e) => {
             const v = e.target.value;
@@ -5299,17 +4993,17 @@ function BoardViewFixed({
                 ))}
             </optgroup>
           ) : null}
-        </select>
+        </NativeSelect>
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-          <input
+          <NativeInput
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search"
             className="rounded-md border border-gray-200 py-1.5 pl-7 pr-2 text-sm"
           />
         </div>
-        <select
+        <NativeSelect
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value as IssueType | "")}
           className="rounded-md border border-gray-200 px-2 py-1.5 text-sm"
@@ -5318,8 +5012,8 @@ function BoardViewFixed({
           <option value="story">Story</option>
           <option value="task">Task</option>
           <option value="bug">Bug</option>
-        </select>
-        <select
+        </NativeSelect>
+        <NativeSelect
           value={priorityFilter}
           onChange={(e) => setPriorityFilter(e.target.value as IssuePriority | "")}
           className="rounded-md border border-gray-200 px-2 py-1.5 text-sm"
@@ -5329,7 +5023,7 @@ function BoardViewFixed({
           <option value="P1">P1</option>
           <option value="P2">P2</option>
           <option value="P3">P3</option>
-        </select>
+        </NativeSelect>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -5351,7 +5045,7 @@ function BoardViewFixed({
               onClick={() => setAssigneeFilter((cur) => (cur === m.id ? null : m.id))}
               className={cn(
                 "rounded-full ring-offset-1",
-                assigneeFilter === m.id ? "ring-2 ring-primary" : "",
+                assigneeFilter === m.id ? "ring-2 ring-gray-800" : "",
               )}
             >
               <UserAvatar name={m.name} userId={m.id} hasAvatar={m.has_avatar} size="sm" />
@@ -5433,11 +5127,15 @@ export function ProjectIssuesPanel({
   members = [],
   openIssueId = null,
   canManage = true,
+  hasGithub = false,
+  githubRepoName = null,
 }: {
   projectId: number;
   members?: ProjectMember[];
   openIssueId?: number | null;
   canManage?: boolean;
+  hasGithub?: boolean;
+  githubRepoName?: string | null;
 }) {
   const { user } = useAuth();
   const [view, setView] = useState<"backlog" | "board" | "timeline">("backlog");
@@ -5491,9 +5189,9 @@ export function ProjectIssuesPanel({
   const epics = issues.filter((i) => i.type === "epic");
   const stories = issues.filter((i) => i.type === "story");
   const views = [
-    { id: "backlog" as const, label: "Backlog", tourId: "issues-view-backlog", icon: LayoutList },
-    { id: "board" as const, label: "Board", tourId: "issues-view-board", icon: Columns3 },
-    { id: "timeline" as const, label: "Timeline", tourId: "issues-view-timeline", icon: CalendarRange },
+    { id: "backlog" as const, label: "Backlog", tourId: "issues-view-backlog", icon: "pi pi-list" },
+    { id: "board" as const, label: "Board", tourId: "issues-view-board", icon: "pi pi-th-large" },
+    { id: "timeline" as const, label: "Timeline", tourId: "issues-view-timeline", icon: "pi pi-calendar" },
   ];
 
   function startTour() {
@@ -5558,32 +5256,25 @@ export function ProjectIssuesPanel({
           ? "flex min-h-[28rem] flex-1 flex-col gap-4 overflow-hidden"
           : "space-y-4",
     )}>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
-        <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">
-          {views.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-tour={item.tourId}
-                onClick={() => setView(item.id)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-                  view === item.id
-                    ? "bg-white text-primary shadow-sm"
-                    : "text-gray-500 hover:text-gray-800",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+        <SelectButton
+          className="ui-segmented"
+          value={view}
+          allowEmpty={false}
+          options={views}
+          optionLabel="label"
+          optionValue="id"
+          itemTemplate={(item: (typeof views)[number]) => (
+            <span data-tour={item.tourId} className="inline-flex items-center gap-2">
+              <i className={cn(item.icon, "text-xs")} aria-hidden />
+              {item.label}
+            </span>
+          )}
+          onChange={(event) => event.value && setView(event.value)}
+        />
         <div className="flex items-center gap-3">
-          <p className="hidden text-xs text-gray-400 sm:block">
-            {issues.length} issues ·{" "}
+          <p className="hidden text-xs text-gray-500 sm:block">
+            {issues.length} {issues.length === 1 ? "issue" : "issues"} ·{" "}
             {sprints.filter((s) => s.status === "active").length
               ? "1 active sprint"
               : "No active sprint"}
@@ -5601,6 +5292,8 @@ export function ProjectIssuesPanel({
           sprints={sprints}
           members={members}
           canManage={canManage}
+          hasGithub={hasGithub}
+          githubRepoName={githubRepoName}
           onOpen={setSelectedId}
           onTagEpic={setTagEpic}
           onRefresh={refresh}

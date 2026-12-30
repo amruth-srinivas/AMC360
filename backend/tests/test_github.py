@@ -18,11 +18,13 @@ from app.models.entities import RoleEnum
 from app.services.development_activities import existing_commit_shas
 from app.services.github import (
     _raise_for_github,
+    _require_issues_permission,
     build_app_jwt,
     is_github_configured,
     normalize_shas,
     parse_branch_payload,
     parse_commit_payload,
+    parse_issue_payload,
     release_git_tag_name,
     validate_git_ref,
 )
@@ -115,6 +117,45 @@ def test_parse_commit_payload():
     assert parsed.repository_id == 9
     assert parsed.occurred_at is not None
     assert parsed.occurred_at.tzinfo is not None or parsed.occurred_at.tzinfo == UTC
+
+
+def test_parse_issue_payload_skips_pull_requests():
+    issue = parse_issue_payload(
+        {
+            "number": 9,
+            "title": "preview-cropping",
+            "body": "Crop preview is off",
+            "state": "open",
+            "html_url": "https://github.com/acme/demo/issues/9",
+            "labels": [{"name": "bug"}, "ui"],
+            "user": {"login": "ada"},
+            "created_at": "2026-10-15T10:00:00Z",
+        }
+    )
+    assert issue is not None
+    assert issue.number == 9
+    assert issue.title == "preview-cropping"
+    assert issue.labels == ["bug", "ui"]
+    assert issue.author_login == "ada"
+    assert parse_issue_payload({"number": 10, "title": "PR", "pull_request": {"url": "x"}}) is None
+
+
+def test_require_issues_permission_names_the_installation():
+    _require_issues_permission("acme", 99, {"issues": "read", "contents": "read"})
+    with pytest.raises(HTTPException) as exc:
+        _require_issues_permission("parzival67", 157231947, {"contents": "read", "metadata": "read"})
+    assert exc.value.status_code == 502
+    assert "parzival67" in str(exc.value.detail)
+    assert "157231947" in str(exc.value.detail)
+
+
+def test_github_issues_permission_error_is_explicit():
+    response = httpx.Response(403, json={"message": "Resource not accessible by integration"})
+    with pytest.raises(HTTPException) as exc:
+        _raise_for_github(response, "list issues")
+    assert exc.value.status_code == 502
+    assert "Issues" in str(exc.value.detail)
+    assert "Read" in str(exc.value.detail)
 
 
 def test_parse_branch_payload_marks_default():

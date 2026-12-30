@@ -1,16 +1,16 @@
+import { Tag, type TagProps } from "primereact/tag";
 import type { HTMLAttributes } from "react";
 
-import { Badge as TailgridsBadge } from "../tailgrids/core/badge";
 import { cn, formatLabel } from "../../lib/utils";
 
-type BadgeVariant = "success" | "warning" | "danger" | "info" | "neutral";
+export type BadgeVariant = "success" | "warning" | "danger" | "info" | "neutral";
 
-const colorMap: Record<BadgeVariant, "success" | "warning" | "error" | "sky" | "gray"> = {
+const severity: Record<BadgeVariant, TagProps["severity"]> = {
   success: "success",
   warning: "warning",
-  danger: "error",
-  info: "sky",
-  neutral: "gray",
+  danger: "danger",
+  info: "info",
+  neutral: "secondary",
 };
 
 export function Badge({
@@ -24,13 +24,11 @@ export function Badge({
   pulse?: boolean;
   format?: boolean;
 }) {
-  const content =
-    format && typeof children === "string" ? formatLabel(children) : children;
-
+  const content = format && typeof children === "string" ? formatLabel(children) : children;
   return (
-    <TailgridsBadge color={colorMap[variant]} size="sm" className={cn(className)}>
-      {pulse ? <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" /> : null}
+    <Tag severity={severity[variant]} className={cn("ui-tag", `ui-tag-${variant}`, className?.includes("capitalize") && "capitalize")}>
+      <span className={cn("ui-tag-dot", pulse && "animate-pulse")} aria-hidden />
       {content}
-    </TailgridsBadge>
+    </Tag>
   );
 }

@@ -1,3 +1,7 @@
+import { Avatar } from "primereact/avatar";
+import { Dialog } from "primereact/dialog";
+import { useState } from "react";
+
 import { cn } from "../../lib/utils";
 import { useAuth } from "../../store/use-auth";
 import type { PresenceStatus } from "../../store/auth-types";
@@ -5,12 +9,14 @@ import { getInitials, presenceMeta } from "./presence";
 import { useAuthenticatedImage } from "./use-authenticated-image";
 
 const AVATAR_PALETTE = [
-  "bg-primary text-white",
-  "bg-primary-dark text-white",
-  "bg-teal-500 text-white",
-  "bg-info text-white",
-  "bg-gray-700 text-white",
+  "!bg-[#dbe6f5] !text-[#1e3a6e]",
+  "!bg-[#dcebe6] !text-[#1f5446]",
+  "!bg-[#ece3d6] !text-[#6a4a1f]",
+  "!bg-[#e4e2ef] !text-[#403a6b]",
+  "!bg-[#e3e7ec] !text-[#334155]",
 ] as const;
+
+const AVATAR_SIZE = { sm: [26, 10.5], md: [32, 12], lg: [64, 20] } as const;
 
 function hashName(name: string) {
   let hash = 0;
@@ -29,6 +35,7 @@ export function UserAvatar({
   src,
   presence,
   showPresence = false,
+  enlargeable = false,
 }: {
   name: string;
   userId?: number | null;
@@ -38,6 +45,8 @@ export function UserAvatar({
   src?: string | null;
   presence?: PresenceStatus | null;
   showPresence?: boolean;
+  /** Opens the photo in a larger view when clicked. */
+  enlargeable?: boolean;
 }) {
   const { user, avatarVersion } = useAuth();
   const version = userId && user?.id === userId ? avatarVersion : 0;
@@ -46,39 +55,72 @@ export function UserAvatar({
     userId ? `/users/${userId}/avatar` : "",
     version,
   );
-  const imageSrc = src || fetched;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [enlarged, setEnlarged] = useState(false);
+  const candidate = src || fetched;
+  const imageSrc = candidate && candidate !== failedSrc ? candidate : null;
   const color = AVATAR_PALETTE[hashName(name) % AVATAR_PALETTE.length];
-  const sizeClass =
-    size === "lg" ? "h-16 w-16 text-lg" : size === "md" ? "h-8 w-8 text-xs" : "h-7 w-7 text-[11px]";
+  const [box, font] = AVATAR_SIZE[size];
   const presenceSize =
     size === "lg" ? "h-3.5 w-3.5 ring-2" : size === "md" ? "h-2.5 w-2.5 ring-2" : "h-2 w-2 ring-1";
   const meta = presenceMeta(presence);
 
+  const avatar = (
+    <Avatar
+      shape="circle"
+      aria-hidden
+      image={imageSrc || undefined}
+      imageAlt=""
+      // Handled here because PrimeReact never retries after one failed load.
+      onImageError={() => setFailedSrc(imageSrc)}
+      label={imageSrc ? undefined : getInitials(name)}
+      className={cn("ui-avatar", !imageSrc && color)}
+      style={{ width: box, height: box, fontSize: font }}
+    />
+  );
+
   return (
     <span className={cn("relative inline-flex shrink-0", className)}>
-      {imageSrc ? (
-        <img
-          src={imageSrc}
-          alt=""
-          className={cn("rounded-full object-cover", sizeClass)}
-          aria-hidden
-        />
+      {enlargeable && imageSrc ? (
+        <>
+          <button
+            type="button"
+            className="ui-avatar-zoom"
+            aria-label="Enlarge photo"
+            title="Enlarge photo"
+            onClick={() => setEnlarged(true)}
+          >
+            {avatar}
+            <span className="ui-avatar-zoom-hint" aria-hidden>
+              <i className="pi pi-search-plus" />
+            </span>
+          </button>
+          <Dialog
+            visible={enlarged}
+            onHide={() => setEnlarged(false)}
+            dismissableMask
+            draggable={false}
+            resizable={false}
+            ariaCloseIconLabel="Close photo"
+            className="ui-photo-viewer"
+            maskClassName="ui-photo-mask"
+            content={({ hide }) => (
+              <div className="relative" onClick={(event) => event.stopPropagation()}>
+                <img src={imageSrc} alt={`${name} profile photo`} className="ui-photo-full" />
+                <button type="button" className="ui-photo-close" aria-label="Close photo" onClick={hide}>
+                  <i className="pi pi-times" aria-hidden />
+                </button>
+              </div>
+            )}
+          />
+        </>
       ) : (
-        <span
-          className={cn(
-            "inline-flex items-center justify-center rounded-full font-semibold leading-none",
-            sizeClass,
-            color,
-          )}
-          aria-hidden
-        >
-          {getInitials(name)}
-        </span>
+        avatar
       )}
       {showPresence ? (
         <span
           className={cn(
-            "absolute bottom-0 right-0 rounded-full ring-white",
+            "pointer-events-none absolute bottom-0 right-0 rounded-full ring-white",
             presenceSize,
             meta.dotClass,
           )}

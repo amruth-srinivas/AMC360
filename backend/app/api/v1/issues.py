@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -11,12 +12,13 @@ from app.api.deps import (
     is_project_manager,
 )
 from app.core.db import get_db
-from app.models.entities import IssueStatus, IssueType, Project, User
+from app.models.entities import Issue, IssueStatus, IssueType, Project, User
 from app.schemas.common import (
     BoardColumnRead,
     BoardRead,
     DevelopmentActivityLinkRequest,
     DevelopmentActivityRead,
+    GitHubIssueListRead,
     IssueAttachmentRead,
     IssueCommentCreate,
     IssueCommentRead,
@@ -54,6 +56,7 @@ from app.services.issues import (
     user_is_issue_assignee,
     user_names,
 )
+from app.services.github import list_github_issues, resolve_project_repository
 from app.services.storage import delete_object, get_object_bytes, upload_issue_attachment
 
 router = APIRouter(prefix="/projects/{project_id}/issues", tags=["issues"])
@@ -164,6 +167,41 @@ async def get_issues(
         )
         for row in rows
     ]
+
+
+@router.get("/from-github", response_model=GitHubIssueListRead)
+async def get_github_issues_for_project(
+    project_id: int,
+    page: int = Query(1, ge=1),
+    per_page: int = Query(30, ge=1, le=50),
+    state: str = Query("all", pattern="^(open|closed|all)$"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> GitHubIssueListRead:
+    await assert_project_access(project_id, current_user, db)
+    project = await get_required(db, Project, project_id)
+    repo = await resolve_project_repository(db, project)
+    items, has_more, full_name = await list_github_issues(
+        db, repo.id, page=page, per_page=per_page, state=state
+    )
+    numbers = [item.number for item in items]
+    imported: set[int] = set()
+    if numbers:
+        found = await db.execute(
+            select(Issue.github_issue_number).where(
+                Issue.project_id == project_id,
+                Issue.github_issue_number.in_(numbers),
+                Issue.deleted_at.is_(None),
+            )
+        )
+        imported = {int(n) for n in found.scalars().all() if n}
+    return GitHubIssueListRead(
+        items=[item.model_copy(update={"imported": item.number in imported}) for item in items],
+        repository_full_name=full_name,
+        page=page,
+        per_page=per_page,
+        has_more=has_more,
+    )
 
 
 @router.post("", response_model=IssueRead)

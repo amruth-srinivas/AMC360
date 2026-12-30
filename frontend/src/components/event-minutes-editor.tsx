@@ -1,9 +1,10 @@
+import { NativeInput, NativeTextarea } from "./ui/controls";
 import { ChevronDown, ChevronLeft, Download, FileText, FileType, NotebookPen, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { Modal } from "react-aria-components";
-import { toast } from "sonner";
+import { Modal } from "./ui/dialog";
+import { toast } from "./ui/toast";
 
-import { Backdrop } from "./tailgrids/core/overlay";
+import { Backdrop } from "./ui/dialog";
 import { Button } from "./ui/button";
 import {
   downloadBlob,
@@ -352,7 +353,7 @@ export function EventMinutesEditor({
               />
 
               <DocHeading>4. Additional notes</DocHeading>
-              <textarea
+              <NativeTextarea bare
                 value={draft.notes}
                 readOnly={readOnly}
                 rows={6}
@@ -468,7 +469,7 @@ function AttendeeEditor({
             </button>
           </span>
         ))}
-        <input
+        <NativeInput bare
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -567,7 +568,7 @@ function OwnerMultiSelect({
       </button>
       {open ? (
         <div className="absolute left-0 top-full z-20 mt-1 w-56 rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
-          <input
+          <NativeInput
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             onKeyDown={(event) => {
@@ -589,7 +590,7 @@ function OwnerMultiSelect({
                 return (
                   <li key={`${option.id ?? "t"}-${option.name}`}>
                     <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-gray-800 hover:bg-gray-50">
-                      <input type="checkbox" checked={checked} onChange={() => toggle(option)} />
+                      <NativeInput type="checkbox" checked={checked} onChange={() => toggle(option)} />
                       <span className="truncate">{option.name}</span>
                     </label>
                   </li>
@@ -641,7 +642,7 @@ function PointList({
           <span className="mt-px w-6 shrink-0 pt-0.5 text-right font-serif text-[15px] leading-7 text-gray-500">
             {index + 1}.
           </span>
-          <textarea
+          <NativeTextarea bare
             ref={index === 0 ? firstRef : undefined}
             rows={1}
             value={item.text}
@@ -757,7 +758,7 @@ function ActionList({
             <tr key={item.id} className="group">
               <td className="border border-gray-300 px-2 py-1 align-top text-gray-500">{index + 1}</td>
               <td className="border border-gray-300 px-2 py-1 align-top">
-                <textarea
+                <NativeTextarea bare
                   rows={1}
                   value={item.text}
                   placeholder="Describe the action"
@@ -794,7 +795,7 @@ function ActionList({
                 />
               </td>
               <td className="border border-gray-300 px-1 py-1 align-top">
-                <input
+                <NativeInput bare
                   type="date"
                   value={item.due ?? ""}
                   onChange={(event) =>

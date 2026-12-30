@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, GitCommitHorizontal, Github, Loader2, RefreshCw } from "lucide-react";
-import { motion } from "framer-motion";
-import { toast } from "sonner";
+import { Column } from "primereact/column";
+import { DataTable } from "primereact/datatable";
+import { InputSwitch } from "primereact/inputswitch";
+import { Skeleton } from "primereact/skeleton";
 
+import { api } from "../lib/api";
+import { formatDate } from "../lib/utils";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { Card, CardContent } from "./ui/card";
-import { api } from "../lib/api";
+import { Card, EmptyState, PageHeader, Section } from "./ui/card";
+import { toast } from "./ui/toast";
 
 export type GitHubStatus = {
   configured: boolean;
@@ -49,7 +52,7 @@ export type GitHubInstallation = {
 
 function formatSynced(value: string | null) {
   if (!value) return "Never";
-  return new Date(value).toLocaleString();
+  return formatDate(value);
 }
 
 export function GitHubIntegrationsPage() {
@@ -92,128 +95,105 @@ export function GitHubIntegrationsPage() {
 
   return (
     <div>
-      <motion.div
-        initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="mb-5 flex flex-col gap-3 border-b border-gray-200 pb-4 md:flex-row md:items-end md:justify-between"
-      >
-        <div>
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-surface-bright">
-            Integrations
-          </h1>
-          <p className="mt-1 text-sm text-on-surface-variant">
-            Connect the CHRONOS GitHub App, then enable repositories for Issue development activity.
-            Contents: Read is enough — Chronos never writes tags, releases, or commits to GitHub.
-          </p>
-        </div>
-        <Button
-          size="sm"
-          onClick={() => refreshMutation.mutate()}
-          disabled={refreshMutation.isPending || !data?.configured}
-        >
-          {refreshMutation.isPending ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <RefreshCw className="h-3.5 w-3.5" />
-          )}
-          Refresh
-        </Button>
-      </motion.div>
+      <PageHeader
+        title="Integrations"
+        description="Enable repositories for issue development activity. Chronos only reads from GitHub and never writes tags, releases or commits."
+        actions={
+          <Button variant="outline" icon="pi pi-refresh" loading={refreshMutation.isPending} disabled={!data?.configured} onClick={() => refreshMutation.mutate()}>
+            Sync repositories
+          </Button>
+        }
+      />
 
-      <Card className="mb-5 rounded-lg border border-gray-200 bg-white shadow-sm">
-        <CardContent className="flex flex-wrap items-center gap-4 p-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-gray-100 text-gray-700">
-            <Github className="h-5 w-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-semibold text-gray-900">GitHub App</p>
-              <Badge variant={connected ? "success" : data?.configured ? "warning" : "neutral"}>
-                {connected ? "Connected" : data?.configured ? "Not synced" : "Not configured"}
-              </Badge>
-            </div>
-            <p className="mt-1 text-sm text-gray-500">
-              {data?.message
-                ?? (connected
-                  ? `${data?.installation_count} installation${data?.installation_count === 1 ? "" : "s"} · ${data?.repository_count} repositor${data?.repository_count === 1 ? "y" : "ies"}`
+      <div className="space-y-4">
+        <Section
+          title="GitHub App"
+          flush
+          action={
+            <Badge variant={connected ? "success" : data?.configured ? "warning" : "neutral"}>
+              {connected ? "Connected" : data?.configured ? "Not synced" : "Not configured"}
+            </Badge>
+          }
+        >
+          <div className="flex items-center gap-3 border-b border-gray-200 px-4 py-4">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded bg-[#0f1c2e] text-white">
+              <i className="pi pi-github text-lg" aria-hidden />
+            </span>
+            <p className="text-[13px] text-gray-600">
+              {data?.message ??
+                (connected
+                  ? "The Chronos GitHub App is connected and syncing repositories."
                   : "Waiting for GitHub App credentials on the server.")}
             </p>
-            {data?.app_id ? (
-              <p className="mt-1 text-xs text-gray-400">App ID {data.app_id}</p>
-            ) : null}
           </div>
-          <p className="text-xs text-gray-400">Last synced {formatSynced(data?.last_synced_at ?? null)}</p>
-        </CardContent>
-      </Card>
+          <dl className="ui-dl">
+            <div><dt>App ID</dt><dd className="font-mono">{data?.app_id ?? "—"}</dd></div>
+            <div><dt>Last synced</dt><dd>{formatSynced(data?.last_synced_at ?? null)}</dd></div>
+            <div><dt>Installations</dt><dd>{data?.installation_count ?? 0}</dd></div>
+            <div><dt>Repositories</dt><dd>{data?.repository_count ?? 0}</dd></div>
+          </dl>
+        </Section>
 
-      {installations.isLoading ? (
-        <p className="text-sm text-gray-500">Loading installations…</p>
-      ) : (installations.data ?? []).length === 0 ? (
-        <div className="rounded-lg border border-dashed border-gray-200 bg-white px-6 py-12 text-center">
-          <GitCommitHorizontal className="mx-auto h-8 w-8 text-gray-300" />
-          <p className="mt-3 text-sm font-medium text-gray-700">No GitHub installations yet</p>
-          <p className="mt-1 text-sm text-gray-500">
-            Install the CHRONOS tracker GitHub App on an account or organization, then click Refresh.
-            Repositories are discovered from the installation — none are hardcoded.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {(installations.data ?? []).map((installation) => (
-            <Card key={installation.id} className="gap-0 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-3">
-                <div>
-                  <p className="text-sm font-semibold text-gray-900">{installation.account_login}</p>
-                  <p className="text-xs text-gray-500">
-                    {installation.account_type} · installation {installation.github_installation_id} ·{" "}
-                    {installation.repository_selection === "all" ? "all repositories" : "selected repositories"}
-                  </p>
-                </div>
-                <span className="text-xs text-gray-400">
-                  {installation.repository_count} repositor{installation.repository_count === 1 ? "y" : "ies"}
+        {installations.isLoading ? (
+          <Skeleton height="160px" />
+        ) : (installations.data ?? []).length === 0 ? (
+          <Card>
+            <EmptyState icon="pi pi-github" text="No GitHub installations yet. Install the Chronos GitHub App on an account or organisation, then sync repositories." />
+          </Card>
+        ) : (
+          (installations.data ?? []).map((installation) => (
+            <Section
+              key={installation.id}
+              title={installation.account_login}
+              meta={installation.repository_count}
+              flush
+              action={
+                <span className="hidden text-gray-500 sm:inline">
+                  {installation.account_type} · Installation {installation.github_installation_id} ·{" "}
+                  {installation.repository_selection === "all" ? "All repositories" : "Selected repositories"}
                 </span>
-              </div>
-              <div className="divide-y divide-gray-100">
-                {installation.repositories.length === 0 ? (
-                  <p className="px-5 py-6 text-sm text-gray-500">No repositories returned for this installation.</p>
-                ) : (
-                  installation.repositories.map((repo) => (
-                    <div key={repo.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate text-sm font-medium text-gray-900">{repo.full_name}</p>
-                          <Badge variant={repo.private ? "neutral" : "info"}>{repo.private ? "Private" : "Public"}</Badge>
-                          {!repo.enabled ? <Badge variant="warning">Disabled</Badge> : null}
-                        </div>
-                        <p className="mt-0.5 text-xs text-gray-500">
-                          Default branch {repo.default_branch ?? "unknown"}
-                        </p>
-                      </div>
-                      <a
-                        href={repo.html_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-primary"
-                      >
-                        GitHub
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                      <Button
-                        size="sm"
-                        variant={repo.enabled ? "outline" : "default"}
-                        disabled={toggleMutation.isPending}
-                        onClick={() => toggleMutation.mutate({ id: repo.id, enabled: !repo.enabled })}
-                      >
-                        {repo.enabled ? "Disable" : "Enable"}
-                      </Button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
+              }
+            >
+              <DataTable
+                value={installation.repositories}
+                dataKey="id"
+                rowHover
+                paginator={installation.repositories.length > 20}
+                rows={20}
+                emptyMessage={<EmptyState icon="pi pi-code" text="No repositories returned for this installation." />}
+              >
+                <Column
+                  field="full_name"
+                  header="Repository"
+                  sortable
+                  body={(repo: GitHubRepository) => (
+                    <a href={repo.html_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 font-medium text-gray-900 hover:text-[#1d4ed8]">
+                      {repo.full_name}
+                      <i className="pi pi-external-link text-[11px] text-gray-400" aria-hidden />
+                    </a>
+                  )}
+                />
+                <Column field="private" header="Visibility" sortable body={(repo: GitHubRepository) => <Badge variant={repo.private ? "neutral" : "info"}>{repo.private ? "Private" : "Public"}</Badge>} />
+                <Column field="default_branch" header="Default branch" body={(repo: GitHubRepository) => <span className="font-mono text-xs">{repo.default_branch ?? "—"}</span>} />
+                <Column
+                  field="enabled"
+                  header="Enabled"
+                  sortable
+                  style={{ width: 120 }}
+                  body={(repo: GitHubRepository) => (
+                    <InputSwitch
+                      checked={repo.enabled}
+                      disabled={toggleMutation.isPending}
+                      aria-label={`Enable ${repo.full_name}`}
+                      onChange={(event) => toggleMutation.mutate({ id: repo.id, enabled: Boolean(event.value) })}
+                    />
+                  )}
+                />
+              </DataTable>
+            </Section>
+          ))
+        )}
+      </div>
     </div>
   );
 }

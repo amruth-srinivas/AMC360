@@ -1,62 +1,41 @@
+import { Button as PrimeButton, type ButtonProps } from "primereact/button";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 
-import {
-  TableBody as TGTableBody,
-  TableCell as TGTableCell,
-  TableHead as TGTableHead,
-  TableHeader as TGTableHeader,
-  TableRoot,
-  TableRow as TGTableRow,
-} from "../tailgrids/core/table";
+import { cn } from "../../lib/utils";
 
-function cn(...classes: Array<string | undefined>) {
-  return classes.filter(Boolean).join(" ");
-}
-
+/** Markup-driven tables styled with the PrimeReact DataTable theme. */
 export function TableContainer({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("overflow-x-auto", className)} {...props} />;
 }
 
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
   return (
-    <TableRoot
-      className={cn("!rounded-lg !border-gray-200 text-sm", className)}
-      {...props}
-    />
+    <div className="p-datatable p-component p-datatable-hoverable-rows ui-table">
+      <div className="p-datatable-wrapper">
+        <table className={cn("p-datatable-table", className)} {...props} />
+      </div>
+    </div>
   );
 }
 
 export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
-  return <TGTableHeader className={cn("bg-gray-50/80", className)} {...props} />;
+  return <thead className={cn("p-datatable-thead", className)} {...props} />;
 }
 
-export function TableHeaderRow({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
-  return <TGTableRow className={className} {...props} />;
+export function TableHeaderRow(props: HTMLAttributes<HTMLTableRowElement>) {
+  return <tr {...props} />;
 }
 
-export function TableHeaderCell({ className, ...props }: HTMLAttributes<HTMLTableCellElement>) {
-  return (
-    <TGTableHead
-      className={cn(
-        "!px-4 !py-2.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500",
-        className,
-      )}
-      {...props}
-    />
-  );
+export function TableHeaderCell(props: HTMLAttributes<HTMLTableCellElement>) {
+  return <th {...props} />;
 }
 
 export function TableBody({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
-  return <TGTableBody className={className} {...props} />;
+  return <tbody className={cn("p-datatable-tbody", className)} {...props} />;
 }
 
-export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
-  return (
-    <TGTableRow
-      className={cn("transition-colors hover:bg-gray-50/70", className)}
-      {...props}
-    />
-  );
+export function TableRow(props: HTMLAttributes<HTMLTableRowElement>) {
+  return <tr {...props} />;
 }
 
 export function TableCell({
@@ -65,23 +44,11 @@ export function TableCell({
   muted,
   ...props
 }: HTMLAttributes<HTMLTableCellElement> & { mono?: boolean; muted?: boolean }) {
-  return (
-    <TGTableCell
-      className={cn(
-        "!px-4 !py-2.5 text-sm font-normal text-gray-800",
-        mono ? "font-mono text-xs text-gray-600" : undefined,
-        muted ? "text-gray-400" : undefined,
-        className,
-      )}
-      {...props}
-    />
-  );
+  return <td className={cn(mono && "font-mono !text-xs", muted && "!text-gray-500", className)} {...props} />;
 }
 
 export function TableActions({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <div className={cn("flex items-center justify-end gap-0.5", className)}>{children}</div>
-  );
+  return <div className={cn("flex items-center justify-end gap-0.5", className)}>{children}</div>;
 }
 
 export function TableIconButton({
@@ -90,24 +57,18 @@ export function TableIconButton({
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
-  label: string;
-  variant?: "default" | "danger";
-}) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; variant?: "default" | "danger" }) {
   return (
-    <button
+    <PrimeButton
+      {...(props as ButtonProps)}
       type="button"
+      text
+      severity={variant === "danger" ? "danger" : "secondary"}
       aria-label={label}
-      className={cn(
-        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors",
-        variant === "danger"
-          ? "text-danger hover:bg-danger-light"
-          : "text-primary hover:bg-primary-light",
-        className,
-      )}
-      {...props}
+      title={label}
+      className={cn("ui-icon-button", className)}
     >
       {children}
-    </button>
+    </PrimeButton>
   );
 }

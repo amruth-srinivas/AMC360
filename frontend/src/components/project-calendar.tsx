@@ -1,3 +1,5 @@
+import { FormattedTextarea } from "./formatted-textarea";
+import { NativeInput, NativeSelect } from "./ui/controls";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction";
@@ -6,14 +8,14 @@ import type { EventClickArg, EventDropArg } from "@fullcalendar/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Download, FileText, Flag, Link2, NotebookPen, PanelRight, Pencil, Plus, Settings2, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { FormField, IconInput } from "./ui/form-field";
 import { Select, Textarea } from "./ui/input";
-import { Backdrop } from "./tailgrids/core/overlay";
-import { Modal } from "react-aria-components";
+import { Backdrop } from "./ui/dialog";
+import { Modal } from "./ui/dialog";
 import {
   DocxPreviewPane,
   isDocxDocument,
@@ -914,7 +916,7 @@ export function ProjectCalendarPanel({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <FormField label="Start">
-                  <input
+                  <NativeInput
                     type="date"
                     value={form.start_at}
                     onChange={(event) =>
@@ -931,7 +933,7 @@ export function ProjectCalendarPanel({
                   />
                 </FormField>
                 <FormField label="End">
-                  <input
+                  <NativeInput
                     type="date"
                     value={form.end_at}
                     min={form.start_at || undefined}
@@ -999,7 +1001,7 @@ export function ProjectCalendarPanel({
               </FormField>
 
               <FormField label="Description">
-                <Textarea
+                <FormattedTextarea compact emoji={false}
                   rows={3}
                   value={form.description}
                   onChange={(value: string) =>
@@ -1023,7 +1025,7 @@ export function ProjectCalendarPanel({
                       return (
                         <li key={member.id}>
                           <label className="flex items-center gap-2 rounded-md px-1.5 py-1 text-sm text-gray-700 hover:bg-gray-50">
-                            <input
+                            <NativeInput
                               type="checkbox"
                               checked={checked}
                               onChange={() =>
@@ -1343,7 +1345,7 @@ export function ProjectCalendarPanel({
             <div className="space-y-3 overflow-y-auto px-4 py-3">
               <div className="space-y-2.5 rounded-lg border border-gray-100 bg-gray-50/80 p-3">
                 <div className="flex gap-2">
-                  <input
+                  <NativeInput
                     value={typeDraft.name}
                     onChange={(event) =>
                       setTypeDraft((current) => ({ ...current, name: event.target.value }))
@@ -1391,7 +1393,7 @@ export function ProjectCalendarPanel({
                 </div>
                 <div className="space-y-2 rounded-md border border-gray-100 bg-white p-2.5">
                   <label className="flex items-center gap-2 text-sm text-gray-700">
-                    <input
+                    <NativeInput
                       type="checkbox"
                       className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
                       checked={typeDraft.frequencyEnabled}
@@ -1407,7 +1409,7 @@ export function ProjectCalendarPanel({
                   {typeDraft.frequencyEnabled ? (
                     <div className="flex flex-wrap items-center gap-2.5">
                       <span className="shrink-0 text-xs text-gray-500">Once every</span>
-                      <input
+                      <NativeInput
                         type="number"
                         min={1}
                         value={typeDraft.frequency_interval}
@@ -1419,7 +1421,7 @@ export function ProjectCalendarPanel({
                         }
                         className="h-8 w-[4.25rem] rounded-md border border-gray-200 px-2.5 text-sm outline-none hover:border-gray-300 focus:border-gray-400 focus:ring-2 focus:ring-gray-200"
                       />
-                      <select
+                      <NativeSelect
                         value={typeDraft.frequency_unit}
                         onChange={(event) =>
                           setTypeDraft((current) => ({
@@ -1438,7 +1440,7 @@ export function ProjectCalendarPanel({
                             {unit.label}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </div>
                   ) : (
                     <p className="text-[11px] text-gray-400">One-time / as needed (no set cadence)</p>

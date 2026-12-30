@@ -1,34 +1,21 @@
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  Bell,
-  ChevronDown,
-  ClipboardList,
-  FolderKanban,
-  Github,
-  LayoutDashboard,
-  LogOut,
-  Moon,
-  Pencil,
-  Sun,
-  Users,
-} from "lucide-react";
-import { Toaster } from "sonner";
-import { createPortal } from "react-dom";
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Menu } from "primereact/menu";
+import type { MenuItem } from "primereact/menuitem";
 import type React from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
+import { BrandWordmark } from "./components/brand-mark";
 import { DashboardPage } from "./components/dashboard-page";
 import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
 import { GitHubIntegrationsPage } from "./components/github-integrations-page";
-import { BrandWordmark } from "./components/brand-mark";
 import { UserAvatar } from "./components/ui/avatar";
 import { presenceMeta } from "./components/ui/presence";
+import { ToastHost } from "./components/ui/toast";
 import { AuthProvider } from "./store/auth-provider";
 import { useAuth } from "./store/use-auth";
-import { cn } from "./lib/utils";
+import { cn, formatLabel } from "./lib/utils";
 import {
   AdminProjectsPage,
   AdminTemplatesPage,
@@ -45,16 +32,13 @@ import {
 
 const queryClient = new QueryClient();
 
-const navItems = [
-  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { to: "/projects", label: "Projects", icon: FolderKanban },
-];
+type NavItem = { to: string; label: string; icon: string };
 
-const adminItems = [
-  { to: "/admin/users", label: "Users", icon: Users },
-  { to: "/admin/projects", label: "Projects", icon: FolderKanban },
-  { to: "/admin/templates", label: "Templates", icon: ClipboardList },
-  { to: "/admin/integrations", label: "Integrations", icon: Github },
+const adminItems: NavItem[] = [
+  { to: "/admin/users", label: "Users", icon: "pi pi-users" },
+  { to: "/admin/projects", label: "Manage projects", icon: "pi pi-folder" },
+  { to: "/admin/templates", label: "Templates", icon: "pi pi-file" },
+  { to: "/admin/integrations", label: "Integrations", icon: "pi pi-github" },
 ];
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -70,410 +54,168 @@ function IntegrationRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function NavLink({ to, label, active }: { to: string; label: string; active: boolean }) {
-  return (
-    <Link
-      to={to}
-      className={`shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-        active
-          ? "bg-primary-light text-primary"
-          : "text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-      }`}
-    >
-      {label}
-    </Link>
-  );
-}
-
-function AdminMenu({
-  items,
-  pathname,
+function NavDropdown({
+  label,
+  active,
+  model,
+  to,
+  align = "left",
 }: {
-  items: typeof adminItems;
-  pathname: string;
+  label: string;
+  active: boolean;
+  model: MenuItem[];
+  to?: string;
+  align?: "left" | "right";
 }) {
+  const menu = useRef<Menu>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const active = items.some((item) => pathname.startsWith(item.to));
-
-  useEffect(() => {
-    if (!open) return;
-
-    function handleClick(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [open]);
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => menu.current?.toggle({ currentTarget: wrap.current, target: event.target } as unknown as React.SyntheticEvent);
 
   return (
-    <div ref={ref} className="relative shrink-0">
+    <div ref={wrap} className="app-nav-item" data-active={active || open}>
+      <Menu
+        model={model}
+        popup
+        ref={menu}
+        popupAlignment={align}
+        className="app-nav-menu"
+        onShow={() => setOpen(true)}
+        onHide={() => setOpen(false)}
+      />
+      {to ? (
+        <Link to={to} className="app-nav-link pr-1" aria-current={active ? "page" : undefined}>
+          {label}
+        </Link>
+      ) : null}
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
+        onClick={toggle}
         aria-haspopup="menu"
-        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-          active || open
-            ? "bg-primary-light text-primary"
-            : "text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-        }`}
+        aria-expanded={open}
+        aria-label={to ? `${label} menu` : undefined}
+        className={cn("app-nav-link", to && "pl-1 pr-2")}
       >
-        Admin
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+        {to ? null : label}
+        <i className={cn("pi pi-chevron-down text-[10px] transition-transform", open && "rotate-180")} aria-hidden />
       </button>
-      {open ? (
-        <div
-          role="menu"
-          className="absolute left-0 top-[calc(100%+4px)] z-[100] min-w-[200px] rounded-md border border-gray-200 bg-white py-1 shadow-lg"
-        >
-          {items.map((item) => {
-            const Icon = item.icon;
-            const itemActive = pathname.startsWith(item.to);
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                onClick={() => setOpen(false)}
-                className={`flex items-center gap-2 px-3 py-2 text-sm transition-colors ${
-                  itemActive
-                    ? "bg-primary-light text-primary"
-                    : "text-gray-500 hover:bg-gray-50 hover:text-gray-800"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
-              </Link>
-            );
-          })}
-        </div>
-      ) : null}
     </div>
   );
 }
 
 function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
   const { user, logout } = useAuth();
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const presence = presenceMeta(user?.status_presence);
-
-  useEffect(() => {
-    if (!open) return;
-
-    function handleClick(event: MouseEvent) {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-
-    function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [open]);
-
+  const menu = useRef<Menu>(null);
   if (!user) return null;
+  const presence = presenceMeta(user.status_presence);
+  const links = [
+    { label: "LinkedIn", url: user.linkedin_url, icon: "pi pi-linkedin" },
+    { label: "GitHub", url: user.github_url, icon: "pi pi-github" },
+    { label: "Website", url: user.website_url, icon: "pi pi-globe" },
+  ].filter((link) => link.url);
+
+  const model: MenuItem[] = [
+    {
+      template: () => (
+        <div className="px-2.5 py-2">
+          <p className="truncate text-[13px] font-semibold text-gray-900">{user.name}</p>
+          <p className="truncate text-xs text-gray-500">{user.email}</p>
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-gray-600">
+            <span className={cn("h-2 w-2 shrink-0 rounded-full", presence.dotClass)} />
+            <span className="truncate">
+              {presence.label}
+              {user.status_message?.trim() ? ` · ${user.status_message}` : ""}
+            </span>
+          </p>
+        </div>
+      ),
+    },
+    { separator: true },
+    ...links.map((link) => ({ label: link.label, icon: link.icon, url: link.url!, target: "_blank" })),
+    ...(links.length ? [{ separator: true }] : []),
+    { label: "Edit profile", icon: "pi pi-user-edit", command: onEditProfile },
+    { label: "Sign out", icon: "pi pi-sign-out", command: logout },
+  ];
 
   return (
-    <div ref={ref} className="relative flex items-center gap-2">
-      <div className="hidden min-w-0 text-right sm:block">
-        <p className="truncate text-sm font-medium leading-tight text-gray-900">{user.name}</p>
-        <p className="truncate text-xs leading-tight text-gray-500">
-          {user.status_message?.trim() || user.email}
-        </p>
-      </div>
+    <>
+      <Menu model={model} popup ref={menu} popupAlignment="right" style={{ width: 250 }} />
       <button
         type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
+        onClick={(event) => menu.current?.toggle(event)}
         aria-haspopup="menu"
         aria-label="Account menu"
-        className="rounded-full ring-offset-2 transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="flex items-center gap-2.5 rounded px-1.5 py-1 transition-colors hover:bg-gray-100"
       >
-        <UserAvatar
-          name={user.name}
-          userId={user.id}
-          hasAvatar={user.has_avatar}
-          size="md"
-          presence={user.status_presence}
-          showPresence
-        />
+        <span className="hidden min-w-0 max-w-[200px] text-right md:block">
+          <span className="block truncate text-[13px] font-medium leading-tight text-gray-900">{user.name}</span>
+          <span className="block truncate text-[11.5px] leading-tight text-gray-500">
+            {user.status_message?.trim() || user.designation || formatLabel(user.role)}
+          </span>
+        </span>
+        <UserAvatar name={user.name} userId={user.id} hasAvatar={user.has_avatar} size="md" presence={user.status_presence} showPresence />
       </button>
-      {open ? (
-        <div
-          role="menu"
-          className="absolute right-0 top-[calc(100%+8px)] z-[100] w-64 overflow-hidden rounded-md border border-gray-200 bg-white py-1 shadow-lg"
-        >
-          <div className="border-b border-gray-100 px-3 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <UserAvatar
-                name={user.name}
-                userId={user.id}
-                hasAvatar={user.has_avatar}
-                size="md"
-                presence={user.status_presence}
-                showPresence
-              />
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-gray-900">{user.name}</p>
-                <p className="flex items-center gap-1.5 truncate text-xs text-gray-500">
-                  <span className={cn("h-2 w-2 shrink-0 rounded-full", presence.dotClass)} />
-                  {presence.label}
-                  {user.status_message?.trim() ? ` · ${user.status_message}` : ""}
-                </p>
-              </div>
-            </div>
-            {(user.linkedin_url || user.github_url || user.website_url) && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {user.linkedin_url ? (
-                  <a
-                    href={user.linkedin_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary-light"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    LinkedIn
-                  </a>
-                ) : null}
-                {user.github_url ? (
-                  <a
-                    href={user.github_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary-light"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    GitHub
-                  </a>
-                ) : null}
-                {user.website_url ? (
-                  <a
-                    href={user.website_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded bg-gray-50 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary-light"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    Website
-                  </a>
-                ) : null}
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onEditProfile();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-50"
-          >
-            <Pencil className="h-4 w-4 text-gray-500" />
-            Edit profile
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              logout();
-            }}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-50"
-          >
-            <LogOut className="h-4 w-4 text-gray-500" />
-            Sign out
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function ProjectsNavItem({ active }: { active: boolean }) {
-  const { user } = useAuth();
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const canCreateProject = user?.role === "admin" || user?.role === "team_lead";
-  const highlighted = active || open;
-
-  useLayoutEffect(() => {
-    if (!open || !wrapRef.current) return;
-    const rect = wrapRef.current.getBoundingClientRect();
-    setMenuPos({ top: rect.bottom + 6, left: rect.left });
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    function handleClick(event: MouseEvent) {
-      const target = event.target as Node;
-      if (wrapRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setOpen(false);
-    }
-
-    function handleKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-
-    function handleReposition() {
-      if (!wrapRef.current) return;
-      const rect = wrapRef.current.getBoundingClientRect();
-      setMenuPos({ top: rect.bottom + 6, left: rect.left });
-    }
-
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
-    window.addEventListener("resize", handleReposition);
-    window.addEventListener("scroll", handleReposition, true);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
-      window.removeEventListener("resize", handleReposition);
-      window.removeEventListener("scroll", handleReposition, true);
-    };
-  }, [open]);
-
-  if (!canCreateProject) {
-    return <NavLink to="/projects" label="Projects" active={active} />;
-  }
-
-  return (
-    <div ref={wrapRef} className="relative shrink-0">
-      <div
-        className={`inline-flex items-center rounded-md text-sm font-medium transition-colors ${
-          highlighted
-            ? "bg-primary-light text-primary"
-            : "text-gray-500 hover:bg-gray-100 hover:text-gray-800"
-        }`}
-      >
-        <Link to="/projects" className="rounded-l-md px-3 py-1.5" onClick={() => setOpen(false)}>
-          Projects
-        </Link>
-        <button
-          type="button"
-          onClick={() => setOpen((value) => !value)}
-          aria-expanded={open}
-          aria-haspopup="menu"
-          aria-label="Projects menu"
-          className="rounded-r-md py-1.5 pl-0.5 pr-2"
-        >
-          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
-        </button>
-      </div>
-      {open
-        ? createPortal(
-            <div
-              ref={menuRef}
-              role="menu"
-              style={{ top: menuPos.top, left: menuPos.left }}
-              className="fixed z-[200] min-w-[180px] overflow-hidden rounded-md border border-gray-200 bg-white py-1 shadow-lg"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setOpen(false);
-                  navigate("/projects?create=1");
-                }}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-primary/5 hover:text-primary"
-              >
-                <FolderKanban className="h-4 w-4 shrink-0 text-primary" />
-                Add project
-              </button>
-            </div>,
-            document.body,
-          )
-        : null}
-    </div>
+    </>
   );
 }
 
 function AppLayout() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const { user } = useAuth();
-  const reduceMotion = useReducedMotion();
   const [profileOpen, setProfileOpen] = useState(false);
-  const [dark, setDark] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.localStorage.getItem("theme") === "dark";
-  });
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    window.localStorage.setItem("theme", dark ? "dark" : "light");
-  }, [dark]);
 
   const isProjectWorkspace = /^\/projects\/\d+/.test(pathname);
-  const isProjectsList = pathname === "/projects" || pathname === "/projects/";
-  const isProjectsSurface = isProjectWorkspace || isProjectsList;
-  const pageKey = pathname.match(/^\/projects\/(\d+)/)?.[0] ?? pathname;
+  const canCreateProject = user?.role === "admin" || user?.role === "team_lead";
+  const onProjects = pathname.startsWith("/projects");
+
+  const link = (to: string, label: string) => (
+    <span className="app-nav-item" data-active={pathname.startsWith(to)}>
+      <Link to={to} className="app-nav-link" aria-current={pathname.startsWith(to) ? "page" : undefined}>
+        {label}
+      </Link>
+    </span>
+  );
 
   return (
-    <div
-      className={cn(
-        "flex min-h-screen flex-col font-sans text-gray-800",
-        isProjectsSurface ? "bg-canvas" : "bg-gray-50",
-      )}
-    >
-      <header className="sticky top-0 z-30 overflow-visible border-b border-gray-200 bg-white/95 shadow-sm backdrop-blur-sm">
-        <div className="flex h-14 w-full items-center gap-4 px-6 lg:px-8">
-          <Link to="/dashboard" className="flex shrink-0 items-center">
+    <div className="flex min-h-screen flex-col font-sans text-gray-800">
+      <header className="sticky top-0 z-30 border-b border-[var(--ui-border)] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+        <div className="flex flex-wrap items-center gap-x-5 px-4 sm:h-14 sm:flex-nowrap lg:px-6">
+          <Link to="/dashboard" className="flex h-12 shrink-0 items-center sm:h-auto" aria-label="Chronos home">
             <BrandWordmark size="md" />
           </Link>
 
-          <div className="flex min-w-0 flex-1 items-center gap-1">
-            <nav className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-visible">
-              {navItems.map((item) =>
-                item.to === "/projects" ? (
-                  <ProjectsNavItem key={item.to} active={pathname.startsWith(item.to)} />
-                ) : (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    label={item.label}
-                    active={pathname.startsWith(item.to)}
-                  />
-                ),
-              )}
-            </nav>
-            {user?.role === "admin" ? <AdminMenu items={adminItems} pathname={pathname} /> : null}
-          </div>
+          <nav aria-label="Main" className="order-last -mx-4 flex w-[calc(100%+2rem)] items-center gap-1 border-t border-gray-100 px-3 py-1.5 sm:order-none sm:mx-0 sm:w-auto sm:min-w-0 sm:flex-1 sm:border-0 sm:p-0">
+            {link("/dashboard", "Dashboard")}
+            {canCreateProject ? (
+              <NavDropdown
+                label="Projects"
+                to="/projects"
+                active={onProjects}
+                model={[{ label: "Add project", icon: "pi pi-plus", command: () => navigate("/projects?create=1") }]}
+              />
+            ) : (
+              link("/projects", "Projects")
+            )}
+            {user?.role === "admin" ? (
+              <div className="ml-auto">
+                <NavDropdown
+                  label="Admin"
+                  align="right"
+                  active={pathname.startsWith("/admin")}
+                  model={adminItems.map((item) => ({
+                    label: item.label,
+                    icon: item.icon,
+                    className: pathname.startsWith(item.to) ? "app-nav-menu-active" : undefined,
+                    command: () => navigate(item.to),
+                  }))}
+                />
+              </div>
+            ) : null}
+          </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              className="hidden h-8 w-8 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary sm:flex"
-              aria-label="Alerts"
-            >
-              <Bell className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDark(!dark)}
-              className="flex h-8 w-8 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary"
-              aria-label="Toggle theme"
-            >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            <div className="hidden h-6 w-px bg-gray-200 sm:block" />
-
+          <div className="ml-auto flex shrink-0 items-center gap-3 sm:ml-0">
+            <span className="hidden h-6 w-px bg-gray-200 sm:block" />
             <UserMenu onEditProfile={() => setProfileOpen(true)} />
           </div>
         </div>
@@ -481,21 +223,8 @@ function AppLayout() {
 
       <EditProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
 
-      <main
-        className={cn(
-          "w-full flex-1",
-          isProjectsSurface ? "flex min-h-0 flex-col p-0" : "px-6 py-8 lg:px-8",
-        )}
-      >
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={pageKey}
-            initial={reduceMotion ? false : { opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? {} : { opacity: 0, y: -4 }}
-            transition={{ duration: 0.2 }}
-            className={cn("w-full", isProjectsSurface && "flex min-h-0 flex-1 flex-col")}
-          >
+        <main className={cn("w-full min-w-0 flex-1", isProjectWorkspace ? "flex min-h-0 flex-col" : "px-4 py-5 lg:px-6 lg:py-6")}>
+          <div className={cn("w-full", isProjectWorkspace ? "flex min-h-0 flex-1 flex-col" : "mx-auto max-w-[1600px]")}>
             <Routes>
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/projects" element={<ProjectsPage />} />
@@ -521,9 +250,8 @@ function AppLayout() {
               />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
-          </motion.div>
-        </AnimatePresence>
-      </main>
+          </div>
+        </main>
     </div>
   );
 }
@@ -552,23 +280,7 @@ export default function App() {
         <BrowserRouter>
           <RootRouter />
         </BrowserRouter>
-        <Toaster
-          position="top-center"
-          closeButton
-          toastOptions={{
-            classNames: {
-              toast:
-                "rounded-lg border text-sm font-medium shadow-md !items-center gap-2",
-              title: "text-sm font-medium",
-              success:
-                "!border-success/25 !bg-success-light !text-success-dark [&_[data-icon]]:!text-success",
-              error:
-                "!border-danger/25 !bg-danger-light !text-danger-dark [&_[data-icon]]:!text-danger",
-              warning:
-                "!border-warning/25 !bg-warning-light !text-warning-dark [&_[data-icon]]:!text-warning",
-            },
-          }}
-        />
+        <ToastHost />
       </AuthProvider>
     </QueryClientProvider>
   );

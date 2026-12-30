@@ -1,51 +1,71 @@
-import type { ComponentProps, MouseEventHandler } from "react";
+import { Button as PrimeButton, type ButtonProps as PrimeButtonProps } from "primereact/button";
+import type { ButtonHTMLAttributes } from "react";
 
-import { Button as TailgridsButton } from "../tailgrids/core/button";
+import { cn } from "../../lib/utils";
+import { layoutClasses } from "./native-bridge";
 
-type LegacyVariant = "default" | "outline" | "ghost" | "destructive" | "secondary";
-type LegacySize = "default" | "sm" | "lg";
+type Variant = "default" | "outline" | "ghost" | "destructive" | "secondary";
+type Size = "default" | "sm" | "lg";
 
-type ButtonProps = Omit<ComponentProps<typeof TailgridsButton>, "variant" | "size"> & {
-  variant?: LegacyVariant;
-  size?: LegacySize;
-  onClick?: MouseEventHandler<HTMLButtonElement>;
+type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "ref"> & {
+  variant?: Variant;
+  size?: Size;
+  /** PrimeIcons class, e.g. "pi pi-plus". */
+  icon?: string;
+  loading?: boolean;
 };
 
-const variantMap: Record<
-  LegacyVariant,
-  { variant: "primary" | "danger" | "ghost"; appearance?: "fill" | "outline" }
-> = {
-  default: { variant: "primary", appearance: "fill" },
-  secondary: { variant: "primary", appearance: "outline" },
-  outline: { variant: "primary", appearance: "outline" },
-  ghost: { variant: "ghost" },
-  destructive: { variant: "danger", appearance: "fill" },
-};
-
-const sizeMap: Record<LegacySize, "sm" | "md" | "lg"> = {
-  sm: "sm",
-  default: "md",
-  lg: "lg",
+const variants: Record<Variant, Partial<PrimeButtonProps>> = {
+  default: {},
+  secondary: { outlined: true },
+  outline: { outlined: true, severity: "secondary" },
+  ghost: { text: true, severity: "secondary" },
+  destructive: { severity: "danger" },
 };
 
 export function Button({
   variant = "default",
   size = "default",
   className,
-  onClick,
   type = "button",
+  icon,
+  loading,
+  children,
   ...props
 }: ButtonProps) {
-  const mapped = variantMap[variant];
+  const danger = className?.includes("text-rose");
   return (
-    <TailgridsButton
+    <PrimeButton
+      {...(props as PrimeButtonProps)}
+      {...variants[variant]}
+      {...(danger ? { severity: "danger" as const } : {})}
       type={type}
-      variant={mapped.variant}
-      appearance={mapped.appearance}
-      size={sizeMap[size]}
-      className={className}
-      onPress={onClick as ComponentProps<typeof TailgridsButton>["onPress"]}
-      {...props}
+      icon={icon}
+      loading={loading}
+      className={cn("ui-button", `ui-button-${variant}`, `ui-button-size-${size}`, layoutClasses(className))}
+    >
+      {children}
+    </PrimeButton>
+  );
+}
+
+export function IconButton({
+  icon,
+  label,
+  danger = false,
+  className,
+  ...props
+}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, "ref"> & { icon: string; label: string; danger?: boolean }) {
+  return (
+    <PrimeButton
+      {...(props as PrimeButtonProps)}
+      type="button"
+      text
+      severity={danger ? "danger" : "secondary"}
+      icon={icon}
+      aria-label={label}
+      title={label}
+      className={cn("ui-button-ghost ui-icon-button", className)}
     />
   );
 }

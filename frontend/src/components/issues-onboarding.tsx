@@ -113,7 +113,7 @@ function isoDaysFromNow(days: number) {
 }
 
 const JOYRIDE_OPTIONS = {
-  primaryColor: "#3758F9",
+  primaryColor: "#2563eb",
   backgroundColor: "#ffffff",
   textColor: "#111827",
   arrowColor: "#ffffff",
@@ -137,7 +137,7 @@ const JOYRIDE_STYLES = {
   tooltip: {
     borderRadius: 12,
     padding: 16,
-    boxShadow: "0 12px 40px rgba(55, 88, 249, 0.18)",
+    boxShadow: "0 12px 40px rgba(37, 99, 235, 0.18)",
     zIndex: 12001,
   },
   tooltipTitle: {
@@ -155,7 +155,7 @@ const JOYRIDE_STYLES = {
     marginTop: 12,
   },
   buttonPrimary: {
-    backgroundColor: "#3758F9",
+    backgroundColor: "#2563eb",
     borderRadius: 8,
     fontSize: 13,
     fontWeight: 600,
@@ -171,7 +171,7 @@ const JOYRIDE_STYLES = {
     fontSize: 13,
   },
   spotlight: {
-    stroke: "#3758F9",
+    stroke: "#2563eb",
     strokeWidth: 2,
   },
   overlay: {

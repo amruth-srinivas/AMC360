@@ -501,6 +501,8 @@ async def to_issue_read(
         child_done_count=child_done,
         progress_percent=progress_percent,
         commit_count=(commit_count_map or {}).get(issue.id, 0),
+        github_issue_number=issue.github_issue_number,
+        github_issue_url=issue.github_issue_url,
     )
 
 
@@ -718,6 +720,21 @@ async def create_issue(
         )
         epic_color = DEFAULT_EPIC_COLORS[int(count.scalar() or 0) % len(DEFAULT_EPIC_COLORS)]
 
+    github_issue_number = payload.github_issue_number
+    if github_issue_number is not None:
+        existing = await db.execute(
+            select(Issue.id).where(
+                Issue.project_id == project.id,
+                Issue.github_issue_number == github_issue_number,
+                _active_filter(),
+            )
+        )
+        if existing.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"GitHub issue #{github_issue_number} is already in Chronos",
+            )
+
     key = await generate_issue_key(db, project)
     rank = await _next_rank(db, project.id, payload.sprint_id)
     issue = Issue(
@@ -740,6 +757,8 @@ async def create_issue(
         expected_result=payload.expected_result if payload.type == IssueType.BUG else None,
         actual_result=payload.actual_result if payload.type == IssueType.BUG else None,
         labels=list(payload.labels or []),
+        github_issue_number=github_issue_number,
+        github_issue_url=(payload.github_issue_url or None),
         epic_color=epic_color if payload.type == IssueType.EPIC else None,
         start_date=payload.start_date,
         due_date=payload.due_date,

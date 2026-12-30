@@ -1,67 +1,74 @@
-import type { ChangeEvent, ComponentProps, ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { forwardRef, useId, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
-import { Input } from "../tailgrids/core/input";
-import { FieldLabel, FieldError } from "../tailgrids/core/field";
 import { cn } from "../../lib/utils";
-
-function resolveTextValue(value: unknown) {
-  if (typeof value === "string") return value;
-  if (value && typeof value === "object" && "target" in value) {
-    return (value as ChangeEvent<HTMLInputElement>).target.value;
-  }
-  return "";
-}
+import { FieldContext } from "./field-context";
+import { Input } from "./input";
 
 export function FormField({
   label,
   error,
-  icon: Icon,
-  iconAlign = "center",
+  hint,
+  required,
   children,
   className,
 }: {
   label: string;
   error?: string;
+  hint?: string;
+  required?: boolean;
+  /** Accepted for compatibility; form fields are rendered without decorative icons. */
   icon?: LucideIcon;
   iconAlign?: "center" | "top";
   children: ReactNode;
   className?: string;
 }) {
+  const id = useId();
   return (
-    <div className={cn("flex flex-col gap-1.5", className)}>
-      <FieldLabel className="text-xs font-medium text-gray-700">{label}</FieldLabel>
-      {Icon ? (
-        <div className="relative min-h-0 flex-1">
-          <Icon
-            className={cn(
-              "pointer-events-none absolute left-3 z-10 h-4 w-4 text-gray-400",
-              iconAlign === "top" ? "top-3.5" : "top-1/2 -translate-y-1/2",
-            )}
-            aria-hidden
-          />
-          <div className="h-full [&_input]:!pl-10 [&_select]:!pl-10 [&_textarea]:!pl-10">{children}</div>
-        </div>
-      ) : (
+    <FieldContext.Provider value={{ id, invalid: Boolean(error) }}>
+      <div className={cn("ui-field flex flex-col gap-1.5", error && "ui-field-invalid", className)}>
+        <label htmlFor={id} className="ui-label">
+          {label}
+          {required ? <span className="ml-0.5 text-red-600" aria-hidden>*</span> : null}
+        </label>
         <div className="min-h-0 flex-1">{children}</div>
-      )}
-      {error ? <FieldError>{error}</FieldError> : null}
-    </div>
+        {error ? (
+          <small className="p-error text-xs">{error}</small>
+        ) : hint ? (
+          <small className="text-xs text-gray-500">{hint}</small>
+        ) : null}
+      </div>
+    </FieldContext.Provider>
   );
 }
 
-export function IconInput({
-  className,
-  onChange,
-  value,
-  ...props
-}: ComponentProps<typeof Input>) {
+export const IconInput = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<typeof Input>>(
+  function IconInput(props, ref) {
+    return <Input ref={ref} {...props} />;
+  },
+);
+
+export function FormSection({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <Input
-      {...props}
-      className={cn("w-full min-h-11 text-sm", className)}
-      value={value ?? ""}
-      onChange={(next) => onChange?.(resolveTextValue(next) as never)}
-    />
+    <section className="px-5 py-5">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-[13.5px] font-semibold text-gray-900">{title}</h3>
+          {description ? <p className="mt-0.5 text-xs text-gray-500">{description}</p> : null}
+        </div>
+        {action}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">{children}</div>
+    </section>
   );
 }

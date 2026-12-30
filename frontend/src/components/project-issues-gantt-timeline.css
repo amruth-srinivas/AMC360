@@ -10,8 +10,8 @@
   --wx-font-size-sm: 12px;
   --wx-font-weight: 500;
   --wx-font-weight-md: 600;
-  --wx-color-primary: #3758f9;
-  --wx-color-link: #3758f9;
+  --wx-color-primary: #2563eb;
+  --wx-color-link: #2563eb;
   --wx-background: #ffffff;
   --wx-background-alt: #f9fafb;
   --wx-color-font: #111827;
@@ -30,13 +30,13 @@
   --wx-gantt-summary-font-color: #ffffff;
   --wx-gantt-summary-fill-color: #4f46e5;
   --wx-gantt-summary-border: 1px solid transparent;
-  --wx-gantt-select-color: #eef2ff;
+  --wx-gantt-select-color: #eff6ff;
   --wx-gantt-link-color: #cbd5e1;
-  --wx-gantt-link-marker-background: #eef2ff;
+  --wx-gantt-link-marker-background: #eff6ff;
   --wx-gantt-link-marker-color: #94a3b8;
   --wx-gantt-holiday-background: #fafafa;
   --wx-gantt-holiday-color: #94a3b8;
-  --wx-gantt-marker-color: #3758f9;
+  --wx-gantt-marker-color: #2563eb;
   --wx-gantt-marker-font-color: #ffffff;
   --wx-grid-header-font-color: #6b7280;
   --wx-grid-header-text-transform: none;
@@ -82,7 +82,7 @@
 
 .project-issues-gantt .wx-chart .wx-area {
   background:
-    linear-gradient(to right, rgba(55, 88, 249, 0.03), transparent 240px),
+    linear-gradient(to right, rgba(37, 99, 235, 0.03), transparent 240px),
     #ffffff;
 }
 
@@ -167,13 +167,13 @@
 
 /* Today + sprint markers */
 .project-issues-gantt .wx-marker.today-marker {
-  --wx-gantt-marker-color: #3758f9;
+  --wx-gantt-marker-color: #2563eb;
   width: 2px;
   opacity: 0.9;
 }
 
 .project-issues-gantt .wx-marker.today-marker .wx-content {
-  background: #3758f9;
+  background: #2563eb;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -192,7 +192,7 @@
 }
 
 .project-issues-gantt .today-column {
-  background: rgba(55, 88, 249, 0.06) !important;
+  background: rgba(37, 99, 235, 0.06) !important;
 }
 
 /* Toolbar legend dots */
@@ -230,7 +230,7 @@
 }
 
 .project-issues-gantt .wx-selected.wx-bar {
-  outline: 2px solid rgba(55, 88, 249, 0.35);
+  outline: 2px solid rgba(37, 99, 235, 0.35);
   outline-offset: 1px;
 }
 

@@ -5,13 +5,13 @@
 
 @theme {
   /* TailGrids v3 — Crisp Open Canvas */
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter var", "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-serif: Cambria, Georgia, "Times New Roman", Times, serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --color-primary: #3758f9;
-  --color-primary-dark: #1b44c8;
-  --color-primary-light: #eef2ff;
+  --color-primary: #2563eb;
+  --color-primary-dark: #1d4ed8;
+  --color-primary-light: #eff6ff;
 
   --color-white: #ffffff;
   --color-gray-50: #f9fafb;
@@ -26,11 +26,11 @@
   --color-gray-900: #111827;
   --color-black: #090e34;
 
-  --color-success: #22c55e;
-  --color-success-dark: #16a34a;
+  --color-success: #16a34a;
+  --color-success-dark: #15803d;
   --color-success-light: #f0fdf4;
   --color-warning: #f59e0b;
-  --color-warning-dark: #d97706;
+  --color-warning-dark: #b45309;
   --color-warning-light: #fffbeb;
   --color-danger: #ef4444;
   --color-danger-dark: #dc2626;
@@ -49,25 +49,25 @@
    * colors (success/warning/danger/info) stay unchanged. Spec --border
    * maps to --color-line to avoid overwriting shadcn --color-border.
    */
-  --color-brand: #3758f9;
-  --color-brand-soft: #eef2ff;
-  --color-active: #1f9d5c;
+  --color-brand: #2563eb;
+  --color-brand-soft: #eff6ff;
+  --color-active: #15803d;
   --color-active-bg: #e7f7ee;
   --color-completed: #6b7280;
   --color-completed-bg: #f3f4f6;
-  --color-ink: #181b22;
-  --color-ink-dim: #5b5f73;
-  --color-ink-faint: #9b9fb5;
+  --color-ink: #111827;
+  --color-ink-dim: #4b5563;
+  --color-ink-faint: #6b7280;
   --color-line: #e5e7eb;
-  --color-border-soft: #f3f4f6;
+  --color-border-soft: #eceef1;
   --color-panel: #f9fafb;
   --color-canvas: #ffffff;
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
-  --radius-2xl: 24px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-xl: 6px;
+  --radius-2xl: 6px;
   --radius-full: 9999px;
 
   --shadow-xs: 0px 1px 2px 0px rgba(9, 14, 52, 0.06);
@@ -80,14 +80,14 @@
   --shadow-focus-primary: 0px 0px 0px 3px rgba(156, 163, 175, 0.28);
 
   /* Tailgrids primary scale (mapped to v3) */
-  --color-primary-50: #eef2ff;
-  --color-primary-100: #eef2ff;
+  --color-primary-50: #eff6ff;
+  --color-primary-100: #eff6ff;
   --color-primary-200: #c7d7fe;
   --color-primary-300: #a4bcfd;
   --color-primary-400: #5e84fc;
-  --color-primary-500: #3758f9;
-  --color-primary-600: #1b44c8;
-  --color-primary-700: #1b44c8;
+  --color-primary-500: #2563eb;
+  --color-primary-600: #1d4ed8;
+  --color-primary-700: #1d4ed8;
   --color-primary-800: #1a25db;
   --color-primary-900: #1c228c;
   --color-primary-950: #161755;
@@ -154,10 +154,10 @@
   /* ======== Button Color =========*/
 
   /* Primary */
-  --color-button-primary-background: #3758f9;
-  --color-button-primary-hover-background: #1b44c8;
+  --color-button-primary-background: #2563eb;
+  --color-button-primary-hover-background: #1d4ed8;
   --color-button-primary-text: #ffffff;
-  --color-button-primary-focus-ring: rgba(55, 88, 249, 0.2);
+  --color-button-primary-focus-ring: rgba(37, 99, 235, 0.2);
 
   /* Outline */
   --color-button-outline-background: #ffffff;
@@ -214,8 +214,8 @@
 
   /* Button Group Primary */
   --color-button-group-primary-background: #ffffff;
-  --color-button-group-primary-hover-background: #3758f9;
-  --color-button-group-primary-text: #3758f9;
+  --color-button-group-primary-hover-background: #2563eb;
+  --color-button-group-primary-text: #2563eb;
   --color-button-group-primary-hover-text: #ffffff;
 
   /* Button Group Secondary */
@@ -230,9 +230,9 @@
   --color-badge-neutral-icon-color: #6b7280;
 
   /* Badge Primary */
-  --color-badge-primary-background: #eef2ff;
-  --color-badge-primary-text: #3758f9;
-  --color-badge-primary-icon-color: #3758f9;
+  --color-badge-primary-background: #eff6ff;
+  --color-badge-primary-text: #2563eb;
+  --color-badge-primary-icon-color: #2563eb;
 
   /* Badge Error */
   --color-badge-error-background: #fef2f2;
@@ -302,14 +302,14 @@
   --color-sidebar-nav-hover-background: #f9fafb;
   --color-sidebar-nav-secondary-hover-background: #f3f4f6;
   --color-sidebar-nav-hover-text: #374151;
-  --color-sidebar-nav-active-text: #3758f9;
+  --color-sidebar-nav-active-text: #2563eb;
   --color-sidebar-nav-active-background: #eff3ff;
   --color-sidebar-nav-focused-background: #eff3ff;
   --color-sidebar-nav-default-text: #374151;
   --color-sidebar-nav-icon: #6b7280;
 
   /* Sidebar Badge */
-  --color-sidebar-badge-background: #3758f9;
+  --color-sidebar-badge-background: #2563eb;
   --color-sidebar-badge-text: #ffffff;
 
   /* Sidebar Footer */
@@ -397,8 +397,8 @@
 
   /* ======== Checkbox Color =========*/
   --color-checkbox-background: #ffffff;
-  --color-checkbox-checked-border: #3758f9;
-  --color-checkbox-checked-background: #3758f9;
+  --color-checkbox-checked-border: #2563eb;
+  --color-checkbox-checked-background: #2563eb;
   --color-checkbox-checked-icon-color: #ffffff;
 
   /* ======== Scrollbar Color =========*/
@@ -406,7 +406,7 @@
 
   /* ======== Datepicker Color =========*/
   --color-datepicker-background: #ffffff;
-  --color-datepicker-selected-background: #3758f9;
+  --color-datepicker-selected-background: #2563eb;
   --color-datepicker-selected-hover-background: #f9fafb;
 
   /* ======== Dropdowns Color =========*/
@@ -416,7 +416,7 @@
   --color-dropdown-divider: #f3f4f6;
 
   /* ======== Calendar Color =========*/
-  --color-calendar-primary-badge: #3758f9;
+  --color-calendar-primary-badge: #2563eb;
   --color-calendar-primary-background: #eff3ff;
   --color-calendar-success-badge: #22c55e;
   --color-calendar-success-background: #f0fdf4;
@@ -434,7 +434,7 @@
   --color-pricing-active-switcher-background: #ffffff;
   --color-pricing-active-card-background: #1f2937;
   --color-pricing-button-background: #1f2937;
-  --color-pricing-icon-color: #3758f9;
+  --color-pricing-icon-color: #2563eb;
   --color-pricing-icon-background: #eff3ff;
 
   /* ======== FAQ's Color =========*/
@@ -447,7 +447,7 @@
   /* ======== Chat List Color =========*/
   --color-chat-list-background-primary: #374151;
   --color-chat-list-background-primary-alt: #f3f4f6;
-  --color-chat-list-background-secondary: #3758f9;
+  --color-chat-list-background-secondary: #2563eb;
   --color-chat-list-background-secondary-alt: #dae2ff;
 
   /* ======== Tooltip Color =========*/
@@ -477,8 +477,8 @@
   --color-modal-button-error-background: #dc2626;
 
   /* ======== Section Title Color =========*/
-  --color-section-title-badge: #3758f9;
-  --color-section-title-badge-background: #3758f90d;
+  --color-section-title-badge: #2563eb;
+  --color-section-title-badge-background: #2563eb0d;
 
   /* ======== Mobile Nav Menu Button Color =========*/
   --color-mobile-nav-icon: #374151;
@@ -510,7 +510,7 @@
   --color-toggle-default-background: #e5e7eb;
   --color-toggle-disabled-foreground: #ffffff;
   --color-toggle-disabled-background: #f3f4f6;
-  --color-toggle-active-background: #3758f9;
+  --color-toggle-active-background: #2563eb;
 
   /* ======== Map Color =========*/
   --color-map-fill: #d1d5db;
@@ -564,10 +564,10 @@
   --color-muted: #f3f4f6;
   --color-muted-foreground: #6b7280;
   --color-border: #e5e7eb;
-  --color-ring: #3758f9;
+  --color-ring: #2563eb;
   --color-destructive: #ef4444;
-  --brand: #3758f9;
-  --brand-soft: #eef2ff;
+  --brand: #2563eb;
+  --brand-soft: #eff6ff;
   --active: #1f9d5c;
   --active-bg: #e7f7ee;
   --completed: #6b7280;
@@ -583,7 +583,7 @@
   --surface-page: #f9fafb;
   --surface-recessed: #f3f4f6;
   --surface-border: #e5e7eb;
-  --surface-selected: #eef2ff;
+  --surface-selected: #eff6ff;
 }
 
 @layer base {
@@ -597,7 +597,7 @@
     color: var(--color-gray-800);
     font-family: var(--font-sans);
     font-size: 14px;
-    line-height: 1.6;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -733,15 +733,15 @@ body,
 /* Project calendar — Google Calendar inspired */
 .project-calendar .fc {
   --fc-border-color: #e5e7eb;
-  --fc-button-bg-color: #3758f9;
-  --fc-button-border-color: #3758f9;
-  --fc-button-hover-bg-color: #1b44c8;
-  --fc-button-hover-border-color: #1b44c8;
-  --fc-button-active-bg-color: #1b44c8;
-  --fc-button-active-border-color: #1b44c8;
-  --fc-today-bg-color: #eef2ff;
+  --fc-button-bg-color: #2563eb;
+  --fc-button-border-color: #2563eb;
+  --fc-button-hover-bg-color: #1d4ed8;
+  --fc-button-hover-border-color: #1d4ed8;
+  --fc-button-active-bg-color: #1d4ed8;
+  --fc-button-active-border-color: #1d4ed8;
+  --fc-today-bg-color: #eff6ff;
   --fc-event-border-color: transparent;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: "Inter var", Inter, ui-sans-serif, system-ui, sans-serif;
 }
 .project-calendar .fc .fc-toolbar-title {
   font-size: 1.1rem;
@@ -749,7 +749,7 @@ body,
   color: #111827;
 }
 .project-calendar .fc .fc-button {
-  border-radius: 0.5rem;
+  border-radius: 4px;
   font-size: 0.75rem;
   font-weight: 500;
   text-transform: capitalize;
@@ -758,7 +758,7 @@ body,
 }
 .project-calendar .fc .fc-button-primary:not(:disabled).fc-button-active,
 .project-calendar .fc .fc-button-primary:not(:disabled):active {
-  background: #1b44c8;
+  background: #1d4ed8;
 }
 .project-calendar .fc .fc-daygrid-day-number,
 .project-calendar .fc .fc-col-header-cell-cushion {
@@ -768,7 +768,7 @@ body,
   padding: 0.4rem;
 }
 .project-calendar .fc .fc-event {
-  border-radius: 0.35rem;
+  border-radius: 3px;
   border: none;
   padding: 1px 4px;
   font-size: 0.72rem;
@@ -776,12 +776,12 @@ body,
   cursor: pointer;
 }
 .project-calendar .fc .fc-daygrid-day.fc-day-today {
-  background: #eef2ff;
+  background: #eff6ff;
 }
 .project-calendar .fc .fc-daygrid-event.project-cal-event,
 .project-calendar .fc .fc-timegrid-event.project-cal-event {
   border: none !important;
-  border-radius: 0.35rem;
+  border-radius: 3px;
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(9, 14, 52, 0.08);
 }
@@ -803,25 +803,25 @@ body,
 }
 .tour-demo-click {
   animation: tour-demo-press 0.28s ease;
-  box-shadow: 0 0 0 2px rgba(55, 88, 249, 0.45);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.45);
 }
 @keyframes tour-demo-caret {
   0%,
   100% {
-    box-shadow: 0 0 0 2px rgba(55, 88, 249, 0.2);
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
   }
   50% {
-    box-shadow: 0 0 0 3px rgba(55, 88, 249, 0.4);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.4);
   }
 }
 .tour-demo-typing {
   animation: tour-demo-caret 0.9s ease-in-out infinite;
-  caret-color: #3758f9;
+  caret-color: #2563eb;
 }
 .tour-demo-field-active {
-  outline: 2px solid rgba(55, 88, 249, 0.55);
+  outline: 2px solid rgba(37, 99, 235, 0.55);
   outline-offset: 3px;
-  border-radius: 0.75rem;
+  border-radius: 4px;
   transition: outline 0.15s ease;
 }
 

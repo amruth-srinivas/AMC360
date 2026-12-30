@@ -7,33 +7,37 @@ export function useAuthenticatedImage(
   path: string,
   version = 0,
 ): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+  const [image, setImage] = useState<{ path: string; url: string } | null>(null);
 
   useEffect(() => {
     if (!enabled) {
-      setUrl(null);
+      setImage(null);
       return;
     }
 
-    let objectUrl: string | null = null;
     let cancelled = false;
 
     void (async () => {
       try {
         const blob = await api.getBlob(path);
         if (cancelled) return;
-        objectUrl = URL.createObjectURL(blob);
-        setUrl(objectUrl);
+        setImage({ path, url: URL.createObjectURL(blob) });
       } catch {
-        if (!cancelled) setUrl(null);
+        if (!cancelled) setImage(null);
       }
     })();
 
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [enabled, path, version]);
 
-  return url;
+  // Release a URL only after it has been replaced or unmounted, so the
+  // rendered image never points at a revoked one while a refresh loads.
+  useEffect(() => {
+    if (!image) return;
+    return () => URL.revokeObjectURL(image.url);
+  }, [image]);
+
+  return enabled && image?.path === path ? image.url : null;
 }

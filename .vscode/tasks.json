@@ -4,7 +4,7 @@
     {
       "label": "backend",
       "type": "shell",
-      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe -m alembic upgrade head && ${workspaceFolder}/backend/.venv/Scripts/python.exe -m uvicorn app.main:app --host 172.18.100.54 --port 8954 --reload",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe -m alembic upgrade head && ${workspaceFolder}/backend/.venv/Scripts/python.exe -m uvicorn app.main:app --host 172.18.100.54 --port 8912 --reload",
       "options": {
         "cwd": "${workspaceFolder}/backend",
         "env": {
@@ -12,7 +12,7 @@
         }
       },
       "windows": {
-        "command": "${workspaceFolder}\\backend\\.venv\\Scripts\\python.exe -m alembic upgrade head; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ${workspaceFolder}\\backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 172.18.100.54 --port 8954 --reload"
+        "command": "${workspaceFolder}\\backend\\.venv\\Scripts\\python.exe -m alembic upgrade head; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; ${workspaceFolder}\\backend\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --host 172.18.100.54 --port 8912 --reload"
       },
       "isBackground": true,
       "problemMatcher": {
@@ -40,7 +40,7 @@
       "options": {
         "cwd": "${workspaceFolder}/frontend",
         "env": {
-          "VITE_API_URL": "http://172.18.100.54:8954/api/v1"
+          "VITE_API_URL": "http://172.18.100.54:8912/api/v1"
         }
       },
       "isBackground": true,
@@ -64,7 +64,7 @@
     },
     {
       "label": "dev:all",
-      "detail": "Start backend + frontend on 172.18.100.54 (8954 / 5177)",
+      "detail": "Start backend + frontend on 172.18.100.54 (8912 / 5177)",
       "dependsOn": ["backend", "frontend"],
       "dependsOrder": "parallel",
       "problemMatcher": [],
