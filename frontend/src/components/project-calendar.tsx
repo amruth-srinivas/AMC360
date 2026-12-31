@@ -25,8 +25,10 @@ import {
   isPdfDocument,
   isPreviewableDocument,
   isPptxDocument,
+  isTextDocument,
   needsArrayBufferPreview,
   PptxPreviewPane,
+  TextPreviewPane,
 } from "./pptx-preview-pane";
 import { api } from "../lib/api";
 import { useAuth } from "../store/use-auth";
@@ -1557,6 +1559,8 @@ export function ProjectCalendarPanel({
                     src={previewReport.blobUrl}
                     className="h-full w-full rounded-lg border-0 bg-white"
                   />
+                ) : isTextDocument(previewReport.contentType, previewReport.filename) ? (
+                  <TextPreviewPane blobUrl={previewReport.blobUrl} />
                 ) : (
                   <iframe
                     title={previewReport.filename}

@@ -2,7 +2,7 @@ import { Download, Paperclip } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { api } from "../lib/api";
-import { isImageDocument, isPdfDocument } from "./pptx-preview-pane";
+import { isImageDocument, isPdfDocument, isTextDocument, TextPreviewPane } from "./pptx-preview-pane";
 
 function isVideoDocument(contentType: string | null | undefined, filename: string) {
   const lower = (contentType ?? "").toLowerCase();
@@ -29,6 +29,7 @@ export function ChatAttachmentPreview({
   const isImage = isImageDocument(contentType, filename);
   const isVideo = isVideoDocument(contentType, filename);
   const isPdf = isPdfDocument(contentType, filename);
+  const isText = isTextDocument(contentType, filename);
 
   useEffect(() => {
     let active = true;
@@ -126,6 +127,24 @@ export function ChatAttachmentPreview({
     );
   }
 
+  if (isText) {
+    return (
+      <div className="min-w-[14rem] space-y-1">
+        <div className="h-52 overflow-hidden rounded-lg border border-gray-200 bg-white">
+          <TextPreviewPane blobUrl={blobUrl} compact />
+        </div>
+        <button
+          type="button"
+          onClick={onDownload}
+          className="inline-flex items-center gap-1 text-[10px] font-medium text-gray-500 underline-offset-2 hover:underline"
+        >
+          <Download className="size-3" />
+          {filename}
+        </button>
+      </div>
+    );
+  }
+
   if (isPdf) {
     return (
       <div className="space-y-1 min-w-[14rem]">
@@ -165,6 +184,7 @@ export function isInlineAttachmentPreview(
   return (
     isImageDocument(contentType, filename) ||
     isVideoDocument(contentType, filename) ||
-    isPdfDocument(contentType, filename)
+    isPdfDocument(contentType, filename) ||
+    isTextDocument(contentType, filename)
   );
 }

@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import or_, select
@@ -7,8 +9,9 @@ from app.api.deps import get_current_user
 from app.core.db import get_db
 from app.core.security import create_access_token, verify_password
 from app.models.entities import User
-from app.schemas.common import LoginRequest, TokenResponse, UserRead, UserSelfUpdate, UserUpdate
+from app.schemas.common import LoginRequest, ProfileRead, TokenResponse, UserRead, UserSelfUpdate, UserUpdate
 from app.services.crud import update_user
+from app.services.profile import build_profile
 from app.services.storage import delete_object, get_object_bytes, upload_user_avatar
 
 
@@ -62,6 +65,14 @@ async def me(current_user: User = Depends(get_current_user)) -> UserRead:
     return _to_user_read(current_user)
 
 
+@router.get("/me/profile", response_model=ProfileRead)
+async def my_profile(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProfileRead:
+    return await build_profile(db, current_user)
+
+
 @router.post("/me/issues-tour-seen", response_model=UserRead)
 async def mark_issues_tour_seen(
     current_user: User = Depends(get_current_user),
@@ -95,6 +106,12 @@ async def update_me(
     ):
         if key in updates and isinstance(updates[key], str) and not updates[key].strip():
             updates[key] = None
+    if "birthday" in updates and updates["birthday"] is not None:
+        birthday = updates["birthday"]
+        if birthday > date.today():
+            raise HTTPException(status_code=400, detail="Birthday cannot be in the future")
+        if birthday.year < 1920:
+            raise HTTPException(status_code=400, detail="Enter a valid birthday")
     user = await update_user(db, current_user, UserUpdate(**updates))
     return _to_user_read(user)
 

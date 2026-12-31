@@ -37,6 +37,8 @@ from app.schemas.common import (
     DashboardEventItem,
     DashboardProjectItem,
     DashboardRead,
+    DashboardIssueActivity,
+    DashboardIssueSlice,
     DashboardReportItem,
     DashboardWorkItem,
 )
@@ -55,6 +57,15 @@ OPEN_TICKET = {
     TicketStatus.IN_REVIEW,
 }
 WORK_ISSUE_TYPES = {IssueType.TASK, IssueType.BUG, IssueType.STORY}
+ISSUE_STATUS_ORDER = [
+    IssueStatus.BACKLOG,
+    IssueStatus.TODO,
+    IssueStatus.IN_PROGRESS,
+    IssueStatus.BLOCKED,
+    IssueStatus.IN_REVIEW,
+    IssueStatus.DONE,
+]
+ISSUE_PRIORITY_ORDER = ["P0", "P1", "P2", "P3"]
 PRIORITY_RANK = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 MY_WORK_LIMIT = 12
 DUE_SOON_LIMIT = 8
@@ -64,6 +75,24 @@ PROJECT_LIMIT = 8
 UNASSIGNED_LIMIT = 8
 REPORT_LIMIT = 6
 AMC_LIMIT = 6
+
+
+def _month_starts(today: date, count: int = 6) -> list[date]:
+    year = today.year
+    month = today.month
+    starts: list[date] = []
+    for _ in range(count):
+        starts.append(date(year, month, 1))
+        month -= 1
+        if month == 0:
+            month = 12
+            year -= 1
+    starts.reverse()
+    return starts
+
+
+def _month_label(value: date) -> str:
+    return value.strftime("%b")
 
 
 def today_ist(now: datetime | None = None) -> date:
@@ -144,6 +173,7 @@ def _issue_item(
     today: date,
     *,
     assignee_name: str | None = None,
+    story: Issue | None = None,
 ) -> DashboardWorkItem:
     due = as_date(issue.due_date)
     return DashboardWorkItem(
@@ -160,7 +190,47 @@ def _issue_item(
         due_date=due,
         due_bucket=due_bucket(due, today),
         assignee_name=assignee_name,
+        story_key=story.key if story else None,
+        story_title=story.title if story else None,
     )
+
+
+async def _stories_for(db: AsyncSession, issues: list[Issue]) -> dict[int, Issue]:
+    """Map each issue to its parent story, walking one extra level when needed."""
+    if not issues:
+        return {}
+    by_id = {issue.id: issue for issue in issues}
+
+    async def load(ids: set[int]) -> None:
+        missing = {issue_id for issue_id in ids if issue_id not in by_id}
+        if not missing:
+            return
+        result = await db.execute(
+            select(Issue).where(Issue.id.in_(missing), Issue.deleted_at.is_(None))
+        )
+        for row in result.scalars().all():
+            by_id[row.id] = row
+
+    await load({issue.parent_id for issue in issues if issue.parent_id})
+    grandparents: set[int] = set()
+    for issue in issues:
+        parent = by_id.get(issue.parent_id) if issue.parent_id else None
+        if parent and parent.type != IssueType.STORY and parent.parent_id:
+            grandparents.add(parent.parent_id)
+    await load(grandparents)
+
+    stories: dict[int, Issue] = {}
+    for issue in issues:
+        parent = by_id.get(issue.parent_id) if issue.parent_id else None
+        if parent is None:
+            continue
+        if parent.type == IssueType.STORY:
+            stories[issue.id] = parent
+            continue
+        grand = by_id.get(parent.parent_id) if parent.parent_id else None
+        if grand and grand.type == IssueType.STORY:
+            stories[issue.id] = grand
+    return stories
 
 
 def _ticket_item(
@@ -212,10 +282,12 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
                 or_(Issue.assignee_id == user.id, Issue.id.in_(assigned_issue_ids)),
             )
         )
-        for issue in issue_result.scalars().all():
+        assigned_issues = list(issue_result.scalars().all())
+        stories = await _stories_for(db, assigned_issues)
+        for issue in assigned_issues:
             project = projects_by_id.get(issue.project_id)
             if project:
-                my_issues.append(_issue_item(issue, project, today))
+                my_issues.append(_issue_item(issue, project, today, story=stories.get(issue.id)))
 
     my_tickets: list[DashboardWorkItem] = []
     if visible:
@@ -329,10 +401,14 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
                 no_assignees,
             )
         )
-        for issue in unassigned_issues.scalars().all():
+        open_unassigned = list(unassigned_issues.scalars().all())
+        unassigned_stories = await _stories_for(db, open_unassigned)
+        for issue in open_unassigned:
             project = projects_by_id.get(issue.project_id)
             if project:
-                unassigned.append(_issue_item(issue, project, today))
+                unassigned.append(
+                    _issue_item(issue, project, today, story=unassigned_stories.get(issue.id))
+                )
 
         unassigned_tickets = await db.execute(
             select(Ticket).where(
@@ -376,6 +452,50 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
                 )
             )
 
+    assigned_ids = set(
+        (await db.execute(select(IssueAssignee.issue_id).where(IssueAssignee.user_id == user.id))).scalars().all()
+    )
+    visible_issues: list[Issue] = []
+    if visible:
+        issue_rows = await db.execute(
+            select(Issue).where(
+                Issue.deleted_at.is_(None),
+                Issue.project_id.in_(visible),
+                Issue.type.in_(WORK_ISSUE_TYPES),
+            )
+        )
+        for issue in issue_rows.scalars().all():
+            manages = user.role == RoleEnum.ADMIN or issue.project_id in lead_ids
+            assigned = issue.assignee_id == user.id or issue.id in assigned_ids
+            if manages or assigned:
+                visible_issues.append(issue)
+
+    issues_closed = sum(1 for issue in visible_issues if issue.status == IssueStatus.DONE)
+    issues_open = sum(1 for issue in visible_issues if issue.status in OPEN_ISSUE)
+    status_counts = {status.value: 0 for status in ISSUE_STATUS_ORDER}
+    priority_counts = {priority: 0 for priority in ISSUE_PRIORITY_ORDER}
+    for issue in visible_issues:
+        status_counts[issue.status.value] = status_counts.get(issue.status.value, 0) + 1
+        if issue.status in OPEN_ISSUE:
+            priority_counts[issue.priority.value] = priority_counts.get(issue.priority.value, 0) + 1
+
+    month_starts = _month_starts(today)
+    month_index = {(item.year, item.month): index for index, item in enumerate(month_starts)}
+    created_series = [0] * len(month_starts)
+    closed_series = [0] * len(month_starts)
+    for issue in visible_issues:
+        created = as_date(issue.created_at)
+        if created:
+            index = month_index.get((created.year, created.month))
+            if index is not None:
+                created_series[index] += 1
+        if issue.status == IssueStatus.DONE:
+            closed_on = as_date(issue.updated_at)
+            if closed_on:
+                index = month_index.get((closed_on.year, closed_on.month))
+                if index is not None:
+                    closed_series[index] += 1
+
     active_count = sum(1 for item in my_projects if item.status == ProjectStatus.ACTIVE)
     completed_count = sum(1 for item in my_projects if item.status == ProjectStatus.COMPLETED)
 
@@ -391,6 +511,8 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
         completed_projects=completed_count,
         amcs_missing_terms=len(amc_alerts),
         reports_waiting=len(reports),
+        issues_closed=issues_closed,
+        issues_open=issues_open,
     )
 
     return DashboardRead(
@@ -406,4 +528,11 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
         unassigned=unassigned[:UNASSIGNED_LIMIT],
         reports=reports[:REPORT_LIMIT],
         amc_alerts=amc_alerts[:AMC_LIMIT] if is_lead else [],
+        issue_activity=DashboardIssueActivity(
+            labels=[_month_label(item) for item in month_starts],
+            created=created_series,
+            closed=closed_series,
+        ),
+        issues_by_status=[DashboardIssueSlice(key=status.value, count=status_counts[status.value]) for status in ISSUE_STATUS_ORDER],
+        open_issues_by_priority=[DashboardIssueSlice(key=priority, count=priority_counts[priority]) for priority in ISSUE_PRIORITY_ORDER],
     )

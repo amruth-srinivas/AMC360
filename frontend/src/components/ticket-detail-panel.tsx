@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { api } from "../lib/api";
 import { stripFormatting } from "../lib/rich-text";
-import { cn, formatLabel } from "../lib/utils";
+import { cn, formatDate, formatLabel } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
 import { ChatAttachmentPreview, isInlineAttachmentPreview } from "./chat-attachment-preview";
 import { ConversationReplyBox } from "./conversation-reply-box";
@@ -86,13 +86,7 @@ const STATUS_OPTIONS = [
 
 function formatDateTime(value?: string | null) {
   if (!value) return "—";
-  return new Date(value).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatDate(value);
 }
 
 const PRIORITY_TONE: Record<MaintenanceTicket["priority"], BadgeVariant> = { P1: "danger", P2: "warning", P3: "neutral" };

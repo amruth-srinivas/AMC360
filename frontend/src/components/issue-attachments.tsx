@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { toast } from "./ui/toast";
 
 import { api } from "../lib/api";
+import { formatDate } from "../lib/utils";
 import { ChatAttachmentPreview } from "./chat-attachment-preview";
 import { isImageDocument } from "./pptx-preview-pane";
 import { Button } from "./ui/button";
@@ -253,7 +254,7 @@ export function IssueAttachmentsSection({
                 />
                 <div className="mt-2 flex items-center justify-between gap-2">
                   <p className="truncate text-[11px] text-gray-400">
-                    {item.uploader_name ?? "User"} · {new Date(item.created_at).toLocaleString()}
+                    {item.uploader_name ?? "User"} · {formatDate(item.created_at)}
                     {item.size_bytes ? ` · ${formatSize(item.size_bytes)}` : ""}
                   </p>
                   {canDelete ? (

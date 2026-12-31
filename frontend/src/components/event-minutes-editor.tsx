@@ -13,6 +13,7 @@ import {
   formatMinutesText,
   minutesFilename,
 } from "./minutes-export";
+import { formatDate } from "../lib/utils";
 
 export type MeetingPoint = {
   id: string;
@@ -372,7 +373,7 @@ export function EventMinutesEditor({
               {persistHint
                 ? persistHint
                 : draft.updated_by_name && draft.updated_at
-                  ? `Last saved by ${draft.updated_by_name} · ${new Date(draft.updated_at).toLocaleString()}`
+                  ? `Last saved by ${draft.updated_by_name} · ${formatDate(draft.updated_at)}`
                   : canEdit
                     ? "Saved with this event"
                     : "View only"}

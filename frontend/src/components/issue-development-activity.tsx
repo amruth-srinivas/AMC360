@@ -16,7 +16,7 @@ import { Button } from "./ui/button";
 import { Select } from "./ui/input";
 import { api } from "../lib/api";
 import { githubDisplayLabel } from "../lib/project-form";
-import { cn } from "../lib/utils";
+import { cn, formatDate } from "../lib/utils";
 
 export type { DevelopmentActivity, GitHubCommit, GitHubCommitList, GitHubRepository };
 
@@ -143,7 +143,7 @@ export function IssueDevelopmentActivity({
                     {typeof item.metadata?.ref === "string" && item.metadata.ref
                       ? ` · ${item.metadata.ref}`
                       : ""}
-                    {item.occurred_at ? ` · ${new Date(item.occurred_at).toLocaleString()}` : ""}
+                    {item.occurred_at ? ` · ${formatDate(item.occurred_at)}` : ""}
                   </p>
                 </div>
                 {item.url ? (
@@ -491,7 +491,7 @@ function LinkActivityModal({
                               {item.author_login || item.author_name
                                 ? ` · ${item.author_login || item.author_name}`
                                 : ""}
-                              {item.occurred_at ? ` · ${new Date(item.occurred_at).toLocaleString()}` : ""}
+                              {item.occurred_at ? ` · ${formatDate(item.occurred_at)}` : ""}
                               {linked ? " · already linked" : ""}
                             </span>
                           </span>

@@ -4,6 +4,7 @@ from app.api.v1 import (
     approvals,
     auth,
     calendar,
+    chat,
     dashboard,
     db_monitoring,
     github,
@@ -17,6 +18,7 @@ from app.api.v1 import (
     sprints,
     templates,
     tickets,
+    tracker,
     users,
 )
 
@@ -40,3 +42,5 @@ api_router.include_router(tickets.rca_router)
 api_router.include_router(calendar.router)
 api_router.include_router(approvals.router)
 api_router.include_router(notifications.router)
+api_router.include_router(chat.router)
+api_router.include_router(tracker.router)

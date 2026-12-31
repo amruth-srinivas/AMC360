@@ -7,10 +7,9 @@ import { useMemo, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { api } from "../lib/api";
-import { PROJECT_STATUS, projectStatus, type ProjectStatus } from "../lib/project-status";
-import { cn, formatLabel } from "../lib/utils";
+import { PROJECT_STATUS, type ProjectStatus } from "../lib/project-status";
+import { cn, formatDay, formatLabel } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
-import type { MaintenanceTicket } from "./ticket-detail-panel";
 import { Badge, type BadgeVariant } from "./ui/badge";
 import { Button } from "./ui/button";
 import { EmptyState, PageHeader, Section } from "./ui/card";
@@ -32,6 +31,8 @@ type DashboardWorkItem = {
   due_date: string | null;
   due_bucket: "overdue" | "today" | "soon" | "later" | "none";
   assignee_name: string | null;
+  story_key?: string | null;
+  story_title?: string | null;
 };
 
 type DashboardEventItem = {
@@ -87,6 +88,8 @@ type DashboardPayload = {
     completed_projects: number;
     amcs_missing_terms: number;
     reports_waiting: number;
+    issues_closed: number;
+    issues_open: number;
   };
   my_work: DashboardWorkItem[];
   due_soon: DashboardWorkItem[];
@@ -96,6 +99,9 @@ type DashboardPayload = {
   unassigned: DashboardWorkItem[];
   reports: DashboardReportItem[];
   amc_alerts: DashboardProjectItem[];
+  issue_activity: { labels: string[]; created: number[]; closed: number[] };
+  issues_by_status: Array<{ key: string; count: number }>;
+  open_issues_by_priority: Array<{ key: string; count: number }>;
 };
 
 const WORK_LIMIT = 8;
@@ -115,9 +121,8 @@ function workHref(item: DashboardWorkItem) {
 
 function formatDue(value: string | null) {
   if (!value) return null;
-  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
-  if (!year || !month || !day) return null;
-  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(new Date(year, month - 1, day));
+  const formatted = formatDay(value);
+  return formatted === "—" ? null : formatted;
 }
 
 function workIcon(item: DashboardWorkItem) {
@@ -151,9 +156,12 @@ function WorkRow({ item }: { item: DashboardWorkItem }) {
     <Link to={workHref(item)} className="ui-row">
       <i className={cn(meta.icon, meta.color, "text-[13px]")} title={meta.label} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-gray-900">{item.title}</span>
-        <span className="block truncate text-xs text-gray-500">
-          <span className="font-mono text-[11px]">{item.key}</span> · {item.project_name}
+        <span className="block whitespace-normal break-words text-[13px] font-medium text-gray-900">{item.title}</span>
+        <span className="block whitespace-normal break-words text-xs text-gray-500">
+          <span className="font-mono text-[11px]">{item.key}</span>
+          {item.story_title ? <> · {item.story_title}</> : null}
+          {" · "}
+          {item.project_name}
         </span>
       </span>
       <span className="text-xs">
@@ -179,10 +187,6 @@ function Rows({ empty, icon, text, children }: { empty: boolean; icon: string; t
   return empty ? <EmptyState icon={icon} text={text} /> : <div>{children}</div>;
 }
 
-function monthKey(date: Date) {
-  return `${date.getFullYear()}-${date.getMonth()}`;
-}
-
 export function DashboardPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -194,11 +198,6 @@ export function DashboardPage() {
     queryKey: ["projects"],
     queryFn: () => api.get<Array<{ id: number; status: string }>>("/projects"),
   });
-  const ticketsQuery = useQuery({
-    queryKey: ["tickets"],
-    queryFn: () => api.get<MaintenanceTicket[]>("/tickets"),
-  });
-
   const data = dashboard.data;
   const counts = data?.counts;
   const name = (data?.display_name || user?.name || "").trim().split(/\s+/)[0];
@@ -207,7 +206,6 @@ export function DashboardPage() {
 
   const myWork = (data?.my_work ?? []).slice(0, WORK_LIMIT);
   const events = (data?.week_events ?? []).slice(0, SIDE_LIMIT);
-  const projects = (data?.my_projects ?? []).slice(0, SIDE_LIMIT);
   const approvals = (data?.pending_approvals ?? []).slice(0, SIDE_LIMIT);
   const unassigned = (data?.unassigned ?? []).slice(0, SIDE_LIMIT);
   const reports = (data?.reports ?? []).slice(0, SIDE_LIMIT);
@@ -215,18 +213,18 @@ export function DashboardPage() {
   const openWork = counts?.my_open_work ?? 0;
 
   const priorities = useMemo<Slice[]>(() => {
-    const open = (ticketsQuery.data ?? []).filter((ticket) => ticket.status !== "resolved" && ticket.status !== "closed");
-    const tones: Array<[MaintenanceTicket["priority"], string]> = [
-      ["P1", CHART_COLORS.red],
-      ["P2", CHART_COLORS.amber],
-      ["P3", CHART_COLORS.sky],
-    ];
-    return tones.map(([priority, color]) => ({
-      label: priority,
-      color,
-      value: open.filter((ticket) => ticket.priority === priority).length,
+    const tones: Record<string, string> = {
+      P0: CHART_COLORS.red,
+      P1: CHART_COLORS.red,
+      P2: CHART_COLORS.amber,
+      P3: CHART_COLORS.sky,
+    };
+    return (data?.open_issues_by_priority ?? []).map((item) => ({
+      label: item.key,
+      color: tones[item.key] ?? CHART_COLORS.slate,
+      value: item.count,
     }));
-  }, [ticketsQuery.data]);
+  }, [data]);
 
   const portfolio = useMemo<Slice[]>(() => {
     const all = projectsQuery.data ?? data?.my_projects ?? [];
@@ -237,47 +235,34 @@ export function DashboardPage() {
     }));
   }, [projectsQuery.data, data]);
 
-  const ticketTrend = useMemo(() => {
-    const now = new Date();
-    const months = Array.from({ length: 6 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 5 + i, 1));
-    const index = new Map(months.map((m, i) => [monthKey(m), i]));
-    const raised = months.map(() => 0);
-    const resolved = months.map(() => 0);
-    const bump = (target: number[], value: string | null) => {
-      if (!value) return;
-      const i = index.get(monthKey(new Date(value)));
-      if (i !== undefined) target[i] += 1;
-    };
-    for (const ticket of ticketsQuery.data ?? []) {
-      bump(raised, ticket.reported_on ?? ticket.created_at);
-      bump(resolved, ticket.resolved_at ?? ticket.closed_at);
-    }
+  const issueTrend = useMemo(() => {
+    const activity = data?.issue_activity;
     return {
-      labels: months.map((m) => m.toLocaleDateString("en-IN", { month: "short" })),
+      labels: activity?.labels ?? [],
       series: [
-        { label: "Raised", data: raised, color: CHART_COLORS.blue },
-        { label: "Resolved", data: resolved, color: CHART_COLORS.green },
+        { label: "Created", data: activity?.created ?? [], color: CHART_COLORS.blue },
+        { label: "Closed", data: activity?.closed ?? [], color: CHART_COLORS.green },
       ],
     };
-  }, [ticketsQuery.data]);
+  }, [data]);
 
-  const ticketStatus = useMemo<Slice[]>(() => {
-    const all = ticketsQuery.data ?? [];
-    const tones: Array<[MaintenanceTicket["status"], string]> = [
-      ["open", CHART_COLORS.red],
-      ["in_progress", CHART_COLORS.blue],
-      ["in_review", CHART_COLORS.amber],
-      ["resolved", CHART_COLORS.green],
-      ["closed", CHART_COLORS.slate],
-    ];
-    return tones.map(([status, color]) => ({
-      label: formatLabel(status),
-      color,
-      value: all.filter((ticket) => ticket.status === status).length,
+  const issueStatus = useMemo<Slice[]>(() => {
+    const tones: Record<string, string> = {
+      backlog: CHART_COLORS.slate,
+      todo: CHART_COLORS.red,
+      in_progress: CHART_COLORS.blue,
+      blocked: CHART_COLORS.amber,
+      in_review: CHART_COLORS.navy,
+      done: CHART_COLORS.green,
+    };
+    return (data?.issues_by_status ?? []).map((item) => ({
+      label: formatLabel(item.key),
+      color: tones[item.key] ?? CHART_COLORS.slate,
+      value: item.count,
     }));
-  }, [ticketsQuery.data]);
+  }, [data]);
 
-  const today = new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date());
+  const today = `${new Intl.DateTimeFormat("en-IN", { weekday: "long" }).format(new Date())}, ${formatDay(new Date())}`;
 
   const reportsSection = (
     <Section title={showLead ? "Reports awaiting action" : "Reports"} meta={counts?.reports_waiting ?? 0} flush action={<Link to="/reports" className="ui-link">View all</Link>}>
@@ -305,7 +290,6 @@ export function DashboardPage() {
             <Button variant="outline" icon="pi pi-refresh" loading={dashboard.isRefetching} onClick={() => {
               void dashboard.refetch();
               void projectsQuery.refetch();
-              void ticketsQuery.refetch();
             }}>
               Refresh
             </Button>
@@ -334,12 +318,12 @@ export function DashboardPage() {
         <div className="space-y-4">
           <div className="ui-metrics">
             <Metric label="Open work" value={openWork} note="Issues and tickets assigned to you" />
+            <Metric label="Issues closed" value={counts?.issues_closed ?? 0} note={`${counts?.issues_open ?? 0} issues still open`} />
             <Metric label="Overdue" value={counts?.overdue ?? 0} note="Past the due date" alert />
-            <Metric label="Due today" value={counts?.due_today ?? 0} note="Scheduled for completion today" />
             {showLead ? (
               <Metric label="Pending approvals" value={counts?.pending_approvals ?? 0} note={`${counts?.unassigned ?? 0} unassigned items in your projects`} />
             ) : (
-              <Metric label="Upcoming events" value={counts?.upcoming_events ?? 0} note="Scheduled over the next 7 days" />
+              <Metric label="Due today" value={counts?.due_today ?? 0} note="Scheduled for completion today" />
             )}
           </div>
 
@@ -368,14 +352,22 @@ export function DashboardPage() {
                       <Link to={workHref(item)} className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
                         <i className={cn(meta.icon, meta.color, "text-[13px]")} title={meta.label} />
                         <span className="min-w-0">
-                          <span className="block max-w-[360px] truncate font-medium text-gray-900">{item.title}</span>
-                          <span className="block font-mono text-[11px] text-gray-500">{item.key}</span>
+                          <span className="block whitespace-normal break-words font-medium text-gray-900">{item.title}</span>
+                          <span className="mt-0.5 block whitespace-normal break-words text-xs text-gray-500">
+                            <span className="font-mono text-[11px]">{item.key}</span>
+                            {item.story_title ? (
+                              <>
+                                {" · "}
+                                <span>{item.story_key ? `${item.story_key} · ` : ""}{item.story_title}</span>
+                              </>
+                            ) : null}
+                          </span>
                         </span>
                       </Link>
                     );
                   }}
                 />
-                <Column header="Project" body={(item: DashboardWorkItem) => <span className="block max-w-[180px] truncate text-gray-600">{item.project_name}</span>} />
+                <Column header="Project" body={(item: DashboardWorkItem) => <span className="block whitespace-normal break-words text-gray-600">{item.project_name}</span>} />
                 <Column header="Status" body={(item: DashboardWorkItem) => <span className="whitespace-nowrap text-gray-600">{formatLabel(item.status)}</span>} />
                 <Column header="Priority" body={(item: DashboardWorkItem) => (item.priority ? <Badge variant={priorityTone(item.priority)}>{item.priority}</Badge> : "—")} />
                 <Column header="Due" body={(item: DashboardWorkItem) => <DueCell item={item} />} />
@@ -389,8 +381,8 @@ export function DashboardPage() {
                   return (
                     <Link key={event.id} to={event.project_id ? `/projects/${event.project_id}?tab=calendar` : "/calendar"} className="ui-row">
                       <span className="flex w-10 shrink-0 flex-col items-center rounded border border-gray-200 py-0.5 leading-tight">
-                        <span className="text-[10px] font-semibold uppercase text-gray-500">{start.toLocaleDateString("en-IN", { month: "short" })}</span>
-                        <span className="text-sm font-semibold text-gray-900">{start.getDate()}</span>
+                        <span className="text-[10px] font-semibold uppercase text-gray-500">{String(start.getMonth() + 1).padStart(2, "0")}</span>
+                        <span className="text-sm font-semibold text-gray-900">{String(start.getDate()).padStart(2, "0")}</span>
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[13px] font-medium text-gray-900">{event.title}</span>
@@ -408,13 +400,13 @@ export function DashboardPage() {
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <Section title="Ticket activity" action={<span className="text-gray-500">Last 6 months</span>}>
-              <TrendChart labels={ticketTrend.labels} series={ticketTrend.series} />
+            <Section title="Issue activity" action={<span className="text-gray-500">Last 6 months</span>}>
+              <TrendChart labels={issueTrend.labels} series={issueTrend.series} />
             </Section>
-            <Section title="Tickets by status" action={<Link to="/tickets" className="ui-link">View all</Link>}>
-              <BarChart slices={ticketStatus} horizontal height={220} />
+            <Section title="Issues by status" action={<Link to="/projects" className="ui-link">View projects</Link>}>
+              <BarChart slices={issueStatus} horizontal height={220} />
             </Section>
-            <Section title="Open tickets by priority">
+            <Section title="Open issues by priority">
               <BarChart slices={priorities} horizontal height={160} />
             </Section>
             <Section title="Project portfolio" action={showAdmin ? <Link to="/admin/projects" className="ui-link">Manage</Link> : null}>
@@ -425,25 +417,6 @@ export function DashboardPage() {
           </div>
 
           <div className={cn("grid gap-4 lg:grid-cols-2", showLead && "xl:grid-cols-3")}>
-            <Section title="Projects" meta={counts?.my_projects ?? 0} flush action={<Link to="/projects" className="ui-link">View all</Link>}>
-              <Rows empty={!projects.length} icon="pi pi-briefcase" text="You are not assigned to any projects.">
-                {projects.map((project) => {
-                  const status = projectStatus(project.status);
-                  return (
-                    <Link key={project.id} to={`/projects/${project.id}`} className="ui-row">
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-gray-900">{project.name}</span>
-                        <span className="block truncate text-xs text-gray-500">
-                          <span className="font-mono text-[11px]">{project.project_no}</span> · {project.client_name}
-                        </span>
-                      </span>
-                      <Badge variant={status.tone}>{status.label}</Badge>
-                    </Link>
-                  );
-                })}
-              </Rows>
-            </Section>
-
             {showLead ? (
               <>
                 <Section title="Pending approvals" meta={counts?.pending_approvals ?? 0} flush action={<Link to="/approvals" className="ui-link">Open queue</Link>}>

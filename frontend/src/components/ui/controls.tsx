@@ -215,7 +215,7 @@ export function DateInput({
       value={parseDate(value)}
       onChange={(event) => onChange(formatDateValue(event.value as Date | null, withTime))}
       onBlur={() => onBlur?.()}
-      dateFormat="dd M yy"
+      dateFormat="dd-mm-yy"
       showTime={withTime}
       hourFormat="12"
       showIcon

@@ -955,17 +955,17 @@ textarea.ui-textarea {
 .brand-crop-icon > img { top: -43.2836%; }
 
 /* ---------- Login ---------- */
-/* Matches the black background of the full crest. */
 .login-aside {
-  background-color: #000;
+  background-color: #06101c;
 }
-/* Dim the animated pixels behind the crest and copy so both stay legible. */
 .login-backdrop {
-  -webkit-mask-image: radial-gradient(ellipse 46% 52% at 50% 50%, rgba(0, 0, 0, 0.12) 45%, #000 100%);
-  mask-image: radial-gradient(ellipse 46% 52% at 50% 50%, rgba(0, 0, 0, 0.12) 45%, #000 100%);
+  opacity: 1;
 }
-.login-copy {
-  text-shadow: 0 0 12px #000, 0 1px 3px #000;
+/* Softens the dither behind the centered crest and copy without hiding the field. */
+.login-veil {
+  background:
+    radial-gradient(ellipse 58% 62% at 50% 46%, rgba(6, 16, 28, 0.55) 0%, rgba(6, 16, 28, 0.18) 58%, transparent 100%),
+    linear-gradient(180deg, rgba(6, 16, 28, 0.22) 0%, transparent 22%, transparent 80%, rgba(6, 16, 28, 0.38) 100%);
 }
 
 /* ---------- Dashboard ---------- */

@@ -32,6 +32,7 @@ import {
 import { Modal } from "./ui/dialog";
 import { toast } from "./ui/toast";
 
+import { formatDate } from "../lib/utils";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { FormField, IconInput } from "./ui/form-field";
@@ -47,8 +48,10 @@ import {
   isPdfDocument,
   isPreviewableDocument,
   isPptxDocument,
+  isTextDocument,
   needsArrayBufferPreview,
   PptxPreviewPane,
+  TextPreviewPane,
 } from "./pptx-preview-pane";
 import { api } from "../lib/api";
 import { useAuth } from "../store/use-auth";
@@ -278,13 +281,7 @@ function formatFrequency(interval?: number | null, unit?: string | null) {
 
 function formatModified(value?: string | null) {
   if (!value) return "—";
-  return new Date(value).toLocaleString(undefined, {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatDate(value);
 }
 
 type IconTone = "amber" | "sky" | "violet" | "emerald" | "rose" | "indigo" | "slate";
@@ -2131,6 +2128,8 @@ export function ProjectReportLibrary({
                     src={previewDoc.blobUrl}
                     className="h-full w-full rounded-lg border-0 bg-white"
                   />
+                ) : isTextDocument(previewDoc.contentType, previewDoc.filename) ? (
+                  <TextPreviewPane blobUrl={previewDoc.blobUrl} />
                 ) : (
                   <iframe
                     title={previewDoc.filename}

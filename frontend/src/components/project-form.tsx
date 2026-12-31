@@ -205,11 +205,11 @@ export function ProjectFormFields({
       </FormSection>
 
       <FormSection
-        title="Contact persons"
-        description="At least one client contact is required."
+        title="Point of contact"
+        description="At least one point of contact is required."
         action={
           <Button size="sm" variant="outline" icon="pi pi-plus" onClick={() => contacts.append({ name: "", designation: "", email: "", phone: "" })}>
-            Add contact
+            Add point of contact
           </Button>
         }
       >
@@ -217,9 +217,9 @@ export function ProjectFormFields({
         {contacts.fields.map((item, index) => (
           <div key={item.id} className="rounded border border-gray-200 sm:col-span-2">
             <div className="flex h-9 items-center justify-between border-b border-gray-200 bg-[var(--ui-subtle)] pl-3 pr-1">
-              <span className="ui-overline">Contact {index + 1}</span>
+              <span className="ui-overline">Point of contact {index + 1}</span>
               {contacts.fields.length > 1 ? (
-                <IconButton icon="pi pi-trash" label={`Remove contact ${index + 1}`} danger onClick={() => contacts.remove(index)} />
+                <IconButton icon="pi pi-trash" label={`Remove point of contact ${index + 1}`} danger onClick={() => contacts.remove(index)} />
               ) : null}
             </div>
             <div className="grid gap-3 p-3 sm:grid-cols-2">

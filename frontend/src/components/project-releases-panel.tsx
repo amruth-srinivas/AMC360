@@ -47,7 +47,7 @@ import {
   TableRow,
 } from "./ui/table";
 import { api } from "../lib/api";
-import { cn, formatDate, formatLabel } from "../lib/utils";
+import { cn, formatDate, formatDay, formatLabel } from "../lib/utils";
 import type { Issue } from "./project-issues-panel";
 
 export type ReleaseStatus = "planned" | "in_progress" | "released" | "archived";
@@ -214,11 +214,10 @@ function apiError(error: unknown) {
   return error.message;
 }
 
-function formatDay(value: string | null | undefined) {
+function formatReleaseDay(value: string | null | undefined) {
   if (!value) return null;
-  const date = value.length <= 10 ? new Date(`${value}T00:00:00`) : new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat("en-IN", { dateStyle: "medium" }).format(date);
+  const formatted = formatDay(value);
+  return formatted === "—" ? null : formatted;
 }
 
 function shortSha(sha: string) {
@@ -589,10 +588,10 @@ function StatusBadge({ status }: { status: ReleaseStatus }) {
 
 function releaseDateLabel(item: ReleaseListItem) {
   if (item.status === "released" || item.status === "archived") {
-    if (item.released_at) return `Released ${formatDay(item.released_at) ?? formatDate(item.released_at)}`;
+    if (item.released_at) return `Released ${formatReleaseDay(item.released_at) ?? formatDate(item.released_at)}`;
     return "Released";
   }
-  if (item.target_date) return `Target ${formatDay(item.target_date)}`;
+  if (item.target_date) return `Target ${formatReleaseDay(item.target_date)}`;
   return "No target";
 }
 

@@ -108,7 +108,7 @@ function buildScaleConfig(scale: TimelineScale): { scales: IScaleConfig[]; cellW
           {
             unit: "day",
             step: 1,
-            format: (date: Date) => format(date, "EEE d"),
+            format: (date: Date) => format(date, "dd-MM"),
           },
         ],
       };
@@ -126,7 +126,7 @@ function buildScaleConfig(scale: TimelineScale): { scales: IScaleConfig[]; cellW
             step: 1,
             format: (date: Date, next?: Date) => {
               const end = next ? new Date(next.getTime() - 86_400_000) : date;
-              return `${format(date, "d MMM")} – ${format(end, "d MMM")}`;
+              return `${format(date, "dd-MM")} – ${format(end, "dd-MM")}`;
             },
           },
         ],

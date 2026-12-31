@@ -4,12 +4,13 @@ function resolveApiBaseUrl(): string {
   }
 
   const host = typeof window !== "undefined" ? window.location.hostname : "172.18.100.54";
-  return `http://${host}:8912/api/v1`;
+  return `http://${host}:8932/api/v1`;
 }
 
 const API_BASE_URL = resolveApiBaseUrl();
 
-let authToken: string | null = null;
+let authToken: string | null =
+  typeof localStorage !== "undefined" ? localStorage.getItem("amc-auth-token") : null;
 
 export function setAuthToken(token: string | null) {
   authToken = token;

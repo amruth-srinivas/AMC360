@@ -84,6 +84,7 @@ async def create_user(db: AsyncSession, payload: UserCreate) -> User:
         email=payload.email,
         phone=payload.phone,
         designation=payload.designation,
+        birthday=payload.birthday,
         hashed_password=get_password_hash(payload.password),
         role=payload.role,
         is_active=payload.is_active,

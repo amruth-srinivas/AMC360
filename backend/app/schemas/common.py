@@ -62,6 +62,7 @@ class UserBase(BaseModel):
     github_url: str | None = None
     website_url: str | None = None
     bio: str | None = None
+    birthday: date | None = None
     has_seen_issues_tour: bool = False
 
 
@@ -84,6 +85,7 @@ class UserUpdate(BaseModel):
     github_url: str | None = None
     website_url: str | None = None
     bio: str | None = None
+    birthday: date | None = None
     avatar_object_key: str | None = None
     avatar_content_type: str | None = None
     has_seen_issues_tour: bool | None = None
@@ -104,6 +106,7 @@ class UserSelfUpdate(BaseModel):
     github_url: str | None = Field(default=None, max_length=500)
     website_url: str | None = Field(default=None, max_length=500)
     bio: str | None = Field(default=None, max_length=500)
+    birthday: date | None = None
 
 
 class UserRead(UserBase, ORMModel):
@@ -1158,6 +1161,8 @@ class DashboardWorkItem(BaseModel):
     due_date: date | None = None
     due_bucket: str
     assignee_name: str | None = None
+    story_key: str | None = None
+    story_title: str | None = None
 
 
 class DashboardEventItem(BaseModel):
@@ -1209,6 +1214,19 @@ class DashboardCounts(BaseModel):
     completed_projects: int = 0
     amcs_missing_terms: int = 0
     reports_waiting: int = 0
+    issues_closed: int = 0
+    issues_open: int = 0
+
+
+class DashboardIssueSlice(BaseModel):
+    key: str
+    count: int = 0
+
+
+class DashboardIssueActivity(BaseModel):
+    labels: list[str] = []
+    created: list[int] = []
+    closed: list[int] = []
 
 
 class DashboardRead(BaseModel):
@@ -1224,6 +1242,38 @@ class DashboardRead(BaseModel):
     unassigned: list[DashboardWorkItem] = []
     reports: list[DashboardReportItem] = []
     amc_alerts: list[DashboardProjectItem] = []
+    issue_activity: DashboardIssueActivity = DashboardIssueActivity()
+    issues_by_status: list[DashboardIssueSlice] = []
+    open_issues_by_priority: list[DashboardIssueSlice] = []
+
+
+class ProfileProjectItem(BaseModel):
+    id: int
+    project_no: str
+    name: str
+    client_name: str
+    status: ProjectStatus
+    role: str
+
+
+class ProfileIssueItem(BaseModel):
+    id: int
+    project_id: int
+    project_name: str
+    key: str
+    title: str
+    status: IssueStatus
+    priority: IssuePriority
+    updated_at: datetime
+
+
+class ProfileRead(BaseModel):
+    user: UserRead
+    projects: list[ProfileProjectItem] = []
+    issues_assigned: int = 0
+    issues_open: int = 0
+    issues_closed: int = 0
+    recent_closed: list[ProfileIssueItem] = []
 
 
 TokenResponse.model_rebuild()

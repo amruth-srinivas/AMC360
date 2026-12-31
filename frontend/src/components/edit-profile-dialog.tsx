@@ -14,6 +14,7 @@ import { Button } from "./ui/button";
 import { Drawer } from "./ui/dialog";
 import { useField } from "./ui/field-context";
 import { FormField, FormSection } from "./ui/form-field";
+import { DateInput } from "./ui/controls";
 import { Input, PasswordInput, Textarea } from "./ui/input";
 import { PRESENCE_OPTIONS } from "./ui/presence";
 import { toast } from "./ui/toast";
@@ -41,6 +42,7 @@ const profileSchema = z.object({
   email: z.string().email("Valid email is required"),
   phone: z.string().optional().or(z.literal("")),
   designation: z.string().optional().or(z.literal("")),
+  birthday: z.string().optional().or(z.literal("")),
   status_presence: z.enum([
     "available",
     "busy",
@@ -66,6 +68,7 @@ function toFormValues(user: CurrentUser): ProfileForm {
     email: user.email,
     phone: user.phone ?? "",
     designation: user.designation ?? "",
+    birthday: user.birthday ?? "",
     status_presence: (user.status_presence ?? "available") as PresenceStatus,
     status_message: user.status_message ?? "",
     bio: user.bio ?? "",
@@ -197,6 +200,7 @@ export function EditProfileDialog({
         employee_id: values.employee_id?.trim() ?? "",
         phone: values.phone?.trim() ?? "",
         designation: values.designation?.trim() ?? "",
+        birthday: values.birthday?.trim() || "",
         status_presence: values.status_presence,
         status_message: values.status_message?.trim() ?? "",
         bio: values.bio?.trim() ?? "",
@@ -207,7 +211,10 @@ export function EditProfileDialog({
       if (values.password?.trim()) {
         payload.password = values.password.trim();
       }
-      const updated = await api.put<CurrentUser>("/auth/me", payload);
+      const updated = await api.put<CurrentUser>("/auth/me", {
+        ...payload,
+        birthday: payload.birthday || null,
+      });
       setUser(updated);
       toast.success("Profile updated");
       onOpenChange(false);
@@ -319,6 +326,13 @@ export function EditProfileDialog({
             {textField("email", "Email", "name@company.com", { required: true, type: "email" })}
             {textField("phone", "Phone", "Phone number")}
             {textField("designation", "Designation", "Designation", { wide: true })}
+            <FormField label="Birthday" error={form.formState.errors.birthday?.message}>
+              <Controller
+                control={form.control}
+                name="birthday"
+                render={({ field }) => <DateInput value={field.value ?? ""} onChange={field.onChange} max={new Date().toISOString().slice(0, 10)} />}
+              />
+            </FormField>
             <FormField label="Bio" error={form.formState.errors.bio?.message} className="sm:col-span-2">
               <Controller
                 control={form.control}

@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +13,15 @@ from app.services.crud import create_user, delete_user, get_required, list_rows,
 
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+def _check_birthday(value: date | None) -> None:
+    if value is None:
+        return
+    if value > date.today():
+        raise HTTPException(status_code=400, detail="Birthday cannot be in the future")
+    if value.year < 1920:
+        raise HTTPException(status_code=400, detail="Enter a valid birthday")
 
 
 @router.get("", response_model=list[UserRead])
@@ -37,6 +48,7 @@ async def add_user(
     _: User = Depends(require_roles(RoleEnum.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> UserRead:
+    _check_birthday(payload.birthday)
     return UserRead.model_validate(await create_user(db, payload))
 
 
@@ -69,6 +81,8 @@ async def edit_user(
     db: AsyncSession = Depends(get_db),
 ) -> UserRead:
     user = await get_required(db, User, user_id)
+    if "birthday" in payload.model_fields_set:
+        _check_birthday(payload.birthday)
     return UserRead.model_validate(await update_user(db, user, payload))
 
 

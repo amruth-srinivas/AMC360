@@ -18,7 +18,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       "/api": {
-        target: "http://172.18.100.54:8912",
+        target: "http://172.18.100.54:8932",
         changeOrigin: true,
       },
     },

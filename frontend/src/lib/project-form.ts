@@ -28,7 +28,7 @@ export const projectSchema = z
     if (filledContacts.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Add at least one contact person",
+        message: "Add at least one point of contact",
         path: ["contact_persons"],
       });
     }

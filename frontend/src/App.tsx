@@ -7,9 +7,13 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate 
 
 import { BrandWordmark } from "./components/brand-mark";
 import { DashboardPage } from "./components/dashboard-page";
+import { BirthdayPrompt } from "./components/birthday-prompt";
 import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
+import { ProfilePage } from "./components/profile-page";
+import { TrackerPage } from "./components/tracker-page";
 import { GitHubIntegrationsPage } from "./components/github-integrations-page";
+import { ChatHeaderActions, ChatWorkspace } from "./features/chat/ChatWorkspace";
 import { UserAvatar } from "./components/ui/avatar";
 import { presenceMeta } from "./components/ui/presence";
 import { ToastHost } from "./components/ui/toast";
@@ -103,8 +107,23 @@ function NavDropdown({
   );
 }
 
+function SignOutButton() {
+  const { logout } = useAuth();
+  return (
+    <button
+      type="button"
+      onClick={logout}
+      className="inline-flex h-9 items-center gap-1.5 rounded px-2 text-[13px] font-medium text-gray-700 transition-colors hover:bg-gray-100"
+      aria-label="Sign out"
+    >
+      <i className="pi pi-sign-out text-[13px]" aria-hidden />
+      <span className="hidden sm:inline">Sign out</span>
+    </button>
+  );
+}
+
 function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const menu = useRef<Menu>(null);
   if (!user) return null;
   const presence = presenceMeta(user.status_presence);
@@ -134,7 +153,6 @@ function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
     ...links.map((link) => ({ label: link.label, icon: link.icon, url: link.url!, target: "_blank" })),
     ...(links.length ? [{ separator: true }] : []),
     { label: "Edit profile", icon: "pi pi-user-edit", command: onEditProfile },
-    { label: "Sign out", icon: "pi pi-sign-out", command: logout },
   ];
 
   return (
@@ -166,6 +184,7 @@ function AppLayout() {
   const [profileOpen, setProfileOpen] = useState(false);
 
   const isProjectWorkspace = /^\/projects\/\d+/.test(pathname);
+  const isChat = pathname.startsWith("/chat");
   const canCreateProject = user?.role === "admin" || user?.role === "team_lead";
   const onProjects = pathname.startsWith("/projects");
 
@@ -197,6 +216,8 @@ function AppLayout() {
             ) : (
               link("/projects", "Projects")
             )}
+            {link("/tracker", "Tracker")}
+            {link("/profile", "Profile")}
             {user?.role === "admin" ? (
               <div className="ml-auto">
                 <NavDropdown
@@ -216,17 +237,24 @@ function AppLayout() {
 
           <div className="ml-auto flex shrink-0 items-center gap-3 sm:ml-0">
             <span className="hidden h-6 w-px bg-gray-200 sm:block" />
+            <ChatHeaderActions />
             <UserMenu onEditProfile={() => setProfileOpen(true)} />
+            <SignOutButton />
           </div>
         </div>
       </header>
 
       <EditProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
+      <BirthdayPrompt />
 
-        <main className={cn("w-full min-w-0 flex-1", isProjectWorkspace ? "flex min-h-0 flex-col" : "px-4 py-5 lg:px-6 lg:py-6")}>
-          <div className={cn("w-full", isProjectWorkspace ? "flex min-h-0 flex-1 flex-col" : "mx-auto max-w-[1600px]")}>
+        <main className={cn("w-full min-w-0 flex-1", isProjectWorkspace || isChat ? "flex min-h-0 flex-col" : "px-4 py-5 lg:px-6 lg:py-6")}>
+          <div className={cn("w-full", isProjectWorkspace || isChat ? "flex min-h-0 flex-1 flex-col" : "mx-auto max-w-[1600px]")}>
             <Routes>
               <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/tracker" element={<TrackerPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/chat" element={<ChatWorkspace />} />
+              <Route path="/chat/message/:messageId" element={<ChatWorkspace />} />
               <Route path="/projects" element={<ProjectsPage />} />
               <Route path="/projects/:id" element={<ProjectDetailPage />} />
               <Route path="/projects/:id/releases" element={<ProjectDetailPage />} />

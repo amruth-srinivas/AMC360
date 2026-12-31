@@ -194,6 +194,31 @@ def upload_issue_attachment(
     return object_key
 
 
+def upload_chat_file(
+    *,
+    folder: str,
+    filename: str,
+    data: bytes,
+    content_type: str | None = None,
+) -> str:
+    """Store a chat attachment and return the object key."""
+    ensure_bucket()
+    ext = ""
+    if "." in filename:
+        ext = "." + re.sub(r"[^A-Za-z0-9]+", "", filename.rsplit(".", 1)[-1])[:12]
+    safe_folder = re.sub(r"[^A-Za-z0-9._-]+", "-", folder.strip()) or "chat"
+    object_key = f"chat/{safe_folder}/{uuid.uuid4().hex}{ext}"
+    client = get_minio_client()
+    client.put_object(
+        _bucket_name(),
+        object_key,
+        io.BytesIO(data),
+        length=len(data),
+        content_type=content_type or "application/octet-stream",
+    )
+    return object_key
+
+
 def upload_user_avatar(
     *,
     user_id: int,

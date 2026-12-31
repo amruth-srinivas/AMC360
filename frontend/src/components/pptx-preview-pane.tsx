@@ -67,6 +67,14 @@ export function isPdfDocument(contentType: string | null | undefined, filename: 
   return lower.includes("pdf") || name.endsWith(".pdf");
 }
 
+export function isTextDocument(contentType: string | null | undefined, filename: string) {
+  const lower = (contentType ?? "").toLowerCase();
+  const name = filename.toLowerCase();
+  if (/\.(txt|text|log|csv|md)$/i.test(name)) return true;
+  if (name.includes(".")) return false;
+  return lower.startsWith("text/plain") || lower === "text/csv" || lower === "text/markdown";
+}
+
 export function needsArrayBufferPreview(contentType: string | null | undefined, filename: string) {
   return isPptxDocument(contentType, filename) || isDocxDocument(contentType, filename);
 }
@@ -75,8 +83,82 @@ export function isPreviewableDocument(contentType: string | null | undefined, fi
   return (
     isPdfDocument(contentType, filename) ||
     isImageDocument(contentType, filename) ||
+    isTextDocument(contentType, filename) ||
     isPptxDocument(contentType, filename) ||
     isDocxDocument(contentType, filename)
+  );
+}
+
+const TEXT_PREVIEW_LIMIT = 1_500_000;
+
+export function TextPreviewPane({
+  blobUrl,
+  compact = false,
+}: {
+  blobUrl: string;
+  compact?: boolean;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setText(null);
+    setError(null);
+    setTruncated(false);
+
+    void fetch(blobUrl)
+      .then((response) => response.blob())
+      .then(async (blob) => {
+        const slice = blob.size > TEXT_PREVIEW_LIMIT ? blob.slice(0, TEXT_PREVIEW_LIMIT) : blob;
+        const value = await slice.text();
+        if (cancelled) return;
+        setTruncated(blob.size > TEXT_PREVIEW_LIMIT);
+        setText(value);
+      })
+      .catch(() => {
+        if (!cancelled) setError("Unable to read this text file.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [blobUrl]);
+
+  if (error) {
+    return (
+      <div className="flex h-full items-center justify-center px-4 text-center text-sm text-rose-600">
+        {error}
+      </div>
+    );
+  }
+
+  if (text === null) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-gray-400">
+        Loading text…
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-white">
+      <pre
+        className={
+          compact
+            ? "min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[11px] leading-5 text-gray-800"
+            : "min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-5 font-mono text-[13px] leading-6 text-gray-800"
+        }
+      >
+        {text || "This file is empty."}
+      </pre>
+      {truncated ? (
+        <p className="border-t border-gray-100 px-4 py-2 text-xs text-gray-500">
+          Showing the first part of this file. Download it to read the rest.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -243,6 +325,10 @@ function InlinePreviewBody({ preview }: { preview: LoadedPreview }) {
         className="h-full w-full border-0 bg-white"
       />
     );
+  }
+
+  if (isTextDocument(preview.contentType, preview.filename)) {
+    return <TextPreviewPane blobUrl={preview.blobUrl} compact />;
   }
 
   return (

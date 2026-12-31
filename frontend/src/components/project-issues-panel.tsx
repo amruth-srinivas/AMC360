@@ -82,7 +82,7 @@ import { Badge, type BadgeVariant } from "./ui/badge";
 import { Button, IconButton } from "./ui/button";
 import { api } from "../lib/api";
 import { useAuth } from "../store/use-auth";
-import { cn } from "../lib/utils";
+import { cn, formatDate as formatDateTime, formatDay } from "../lib/utils";
 import type { GitHubIssue, GitHubIssueList } from "./github-types";
 
 export type IssueType = "epic" | "story" | "task" | "bug";
@@ -451,15 +451,8 @@ function SprintBadge({ status }: { status: SprintStatus }) {
 
 function formatDate(value: string | null | undefined) {
   if (!value) return null;
-  try {
-    return new Date(value.includes("T") ? value : `${value}T12:00:00`).toLocaleDateString(undefined, {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-  } catch {
-    return value;
-  }
+  const formatted = formatDay(value);
+  return formatted === "—" ? value : formatted;
 }
 
 function EmptyState({ children }: { children: ReactNode }) {
@@ -3428,7 +3421,7 @@ function IssueDetailDrawer({
                   {(issue.comments ?? []).map((c) => (
                     <div key={c.id} className="rounded border border-gray-200 px-3 py-2 text-sm">
                       <p className="text-xs font-medium text-gray-700">
-                        {c.author_name ?? "User"} · {new Date(c.created_at).toLocaleString()}
+                        {c.author_name ?? "User"} · {formatDateTime(c.created_at)}
                       </p>
                       <div className="mt-1 text-[13px] text-gray-800"><FormatChatMessage text={c.body} /></div>
                     </div>

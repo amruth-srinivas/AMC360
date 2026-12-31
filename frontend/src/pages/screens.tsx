@@ -1,4 +1,4 @@
-import { NativeInput } from "../components/ui/controls";
+import { DateInput, NativeInput } from "../components/ui/controls";
 import { Column } from "primereact/column";
 import { ProjectFormFields, reportInvalid } from "../components/project-form";
 import { Drawer } from "../components/ui/dialog";
@@ -76,7 +76,7 @@ import { FormField, IconInput } from "../components/ui/form-field";
 import { Input, PasswordInput, Select, Textarea } from "../components/ui/input";
 import { Backdrop } from "../components/ui/dialog";
 import { BrandCrest, BrandWordmark } from "../components/brand-mark";
-import PixelBlast from "../components/PixelBlast";
+import { Dither } from "../components/ui/dither";
 import {
   DialogBody,
   DialogDescription,
@@ -97,7 +97,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { api } from "../lib/api";
-import { cn, formatDate } from "../lib/utils";
+import { cn, formatDate, formatDay } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
 import { ProjectCalendarPanel } from "../components/project-calendar";
 import { ProjectReportLibrary } from "../components/project-report-library";
@@ -109,8 +109,10 @@ import {
   isLegacyDocDocument,
   isPptxDocument,
   isPreviewableDocument,
+  isTextDocument,
   needsArrayBufferPreview,
   PptxPreviewPane,
+  TextPreviewPane,
 } from "../components/pptx-preview-pane";
 import { TicketDetailPanel, type MaintenanceTicket } from "../components/ticket-detail-panel";
 import { TICKET_ISSUE_TYPES, issueTypeLabelFromValue } from "../components/ticket-issue-types";
@@ -259,6 +261,7 @@ const userSchema = z.object({
   email: z.string().email("Enter a valid email"),
   phone: z.string().min(10, "Phone must be at least 10 digits"),
   designation: z.string().min(2, "Designation is required"),
+  birthday: z.string().optional().or(z.literal("")),
   role: z.enum(["admin", "team_lead", "team_member"]),
   password: z
     .string()
@@ -294,7 +297,7 @@ const projectSchema = z
     if (filledContacts.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Add at least one contact person",
+        message: "Add at least one point of contact",
         path: ["contact_persons"],
       });
     }
@@ -580,55 +583,47 @@ export function LoginPage() {
   });
 
   return (
-    <div className="flex min-h-screen w-full bg-white">
-      <aside className="login-aside relative isolate hidden min-h-screen flex-col items-center overflow-hidden px-14 py-10 text-center lg:flex lg:w-[52%] xl:px-20">
+    <div className="flex min-h-screen w-full bg-[#f7f8fa]">
+      <aside className="login-aside relative isolate hidden min-h-screen flex-col items-center overflow-hidden px-12 py-10 text-center lg:flex lg:w-[60%] xl:px-16">
         <div className="login-backdrop absolute inset-0" aria-hidden>
-          <PixelBlast
-            variant="square"
-            pixelSize={3}
-            color="#818CF8"
-            accentColor="#E0E7FF"
-            patternScale={2.4}
-            patternDensity={1}
-            softness={0.6}
-            glow={0.5}
-            twinkle={0.25}
-            drift={0.2}
-            hoverEffect="grow"
-            enableRipples
-            edgeFade={0.25}
-            speed={1}
-            rippleSpeed={0.45}
-            rippleIntensityScale={1.4}
-            autoRipple={1.6}
-            intro={false}
+          <Dither
+            pattern="horizon"
+            colors={["#1d4ed8", "#60a5fa", "#eff6ff"]}
+            intensity={1.15}
+            speed={0.4}
+            dotSize={2}
+            fps={30}
+            interactive
           />
         </div>
-        <div className="pointer-events-none relative flex max-w-lg flex-1 flex-col items-center justify-center py-8">
-          <BrandCrest className="w-[min(380px,100%,52vh)] mix-blend-screen" />
-          <div className="login-copy mt-12 flex flex-col items-center">
-            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-[#5eeaf0]">Project &amp; AMC management</p>
-            <h1 className="mt-3 text-[26px] font-semibold leading-[1.25] tracking-tight text-white">
-              One system of record for delivery and maintenance.
-            </h1>
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-[#a9b6c8]">
-              Manage projects, annual maintenance contracts, service schedules, reports and approvals from a single workspace.
-            </p>
-          </div>
+        <div className="login-veil pointer-events-none absolute inset-0" aria-hidden />
+
+        <div className="relative flex max-w-xl flex-1 flex-col items-center justify-center py-10">
+          <BrandCrest className="w-[min(300px,78%,44vh)] mix-blend-screen" />
+          <p className="mt-10 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#bfdbfe]">
+            Project and AMC management
+          </p>
+          <h1 className="mt-3 max-w-md text-[32px] font-semibold leading-[1.2] tracking-tight text-white">
+            One system of record for delivery and maintenance.
+          </h1>
+          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[#d5deea]">
+            Manage projects, annual maintenance contracts, service schedules, reports and approvals from a single workspace.
+          </p>
         </div>
-        <p className="login-copy relative text-xs text-[#71829a]">© {new Date().getFullYear()} Chronos</p>
+
+        <p className="relative text-xs text-[#8ea0b8]">© {new Date().getFullYear()} Chronos</p>
       </aside>
 
-      <main className="login-form flex min-h-screen w-full flex-col lg:w-[48%]">
-        <div className="flex flex-1 items-center justify-center px-6 py-10">
-          <div className="w-full max-w-[360px]">
-            <div className="mb-10 lg:hidden">
+      <main className="login-form flex min-h-screen w-full flex-col lg:w-[40%]">
+        <div className="flex flex-1 items-center justify-center px-6 py-12">
+          <div className="w-full max-w-[380px] rounded-md border border-[#e6e8ee] bg-white px-8 py-9 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="mb-8 lg:hidden">
               <BrandWordmark size="md" />
             </div>
-            <h2 className="text-2xl font-semibold tracking-tight text-gray-900">Sign in</h2>
+            <h2 className="text-[22px] font-semibold tracking-tight text-gray-900">Sign in</h2>
             <p className="mt-1.5 text-sm text-gray-500">Use your work email or employee ID.</p>
 
-            <form className="mt-8 flex flex-col gap-4" onSubmit={onSubmit} noValidate>
+            <form className="mt-7 flex flex-col gap-4" onSubmit={onSubmit} noValidate>
               {authError ? <Message severity="error" text={authError} className="w-full" /> : null}
               <FormField label="Email or employee ID" error={form.formState.errors.identifier?.message}>
                 <Controller
@@ -1041,8 +1036,8 @@ export function ProjectDetailPage() {
                   )}
                 </Section>
 
-                <Section title="Contact persons" meta={contacts.length} flush>
-                  <DataTable value={contacts} emptyMessage={<EmptyState icon="pi pi-address-book" text="No contacts added." />}>
+                <Section title="Point of contact" meta={contacts.length} flush>
+                  <DataTable value={contacts} emptyMessage={<EmptyState icon="pi pi-address-book" text="No point of contact added." />}>
                     <Column field="name" header="Name" bodyClassName="font-medium" />
                     <Column header="Designation" body={(c: ContactPerson) => c.designation || "—"} />
                     <Column header="Email" body={(c: ContactPerson) => (c.email ? <a className="ui-link" href={`mailto:${c.email}`}>{c.email}</a> : "—")} />
@@ -1270,6 +1265,8 @@ export function ProjectDetailPage() {
                 ) : isPptxDocument(previewDoc.contentType, previewDoc.filename) &&
                   previewDoc.arrayBuffer ? (
                   <PptxPreviewPane arrayBuffer={previewDoc.arrayBuffer} />
+                ) : isTextDocument(previewDoc.contentType, previewDoc.filename) ? (
+                  <TextPreviewPane blobUrl={previewDoc.blobUrl} />
                 ) : (
                   <iframe
                     title={previewDoc.filename}
@@ -1877,6 +1874,7 @@ export function AdminUsersPage() {
     email: string;
     phone: string | null;
     designation: string | null;
+    birthday: string | null;
     role: string;
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
@@ -1893,6 +1891,7 @@ export function AdminUsersPage() {
           email: string;
           phone: string | null;
           designation: string | null;
+          birthday: string | null;
           role: string;
           is_active: boolean;
           has_avatar?: boolean;
@@ -1909,12 +1908,14 @@ export function AdminUsersPage() {
       email: "",
       phone: "",
       designation: "",
+      birthday: "",
       password: "",
     },
   });
 
   const createMutation = useMutation({
-    mutationFn: (values: z.infer<typeof userSchema>) => api.post("/users", values),
+    mutationFn: (values: z.infer<typeof userSchema>) =>
+      api.post("/users", { ...values, birthday: values.birthday || null }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["users"] });
       toast.success("User created");
@@ -1925,7 +1926,7 @@ export function AdminUsersPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ id, values }: { id: number; values: Partial<z.infer<typeof userSchema>> }) =>
-      api.put(`/users/${id}`, values),
+      api.put(`/users/${id}`, { ...values, birthday: values.birthday || null }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["users"] });
       toast.success("User updated");
@@ -1953,6 +1954,7 @@ export function AdminUsersPage() {
       email: "",
       phone: "",
       designation: "",
+      birthday: "",
       password: "",
     });
     setFormOpen(true);
@@ -1966,6 +1968,7 @@ export function AdminUsersPage() {
       email: user.email,
       phone: user.phone ?? "",
       designation: user.designation ?? "",
+      birthday: user.birthday ?? "",
       role: user.role as z.infer<typeof userSchema>["role"],
       password: "",
     });
@@ -1982,6 +1985,7 @@ export function AdminUsersPage() {
       email: "",
       phone: "",
       designation: "",
+      birthday: "",
       password: "",
     });
   }
@@ -2049,6 +2053,7 @@ export function AdminUsersPage() {
           <Column field="email" header="Email" sortable />
           <Column field="phone" header="Phone" body={(item: UserRow) => item.phone ?? "—"} />
           <Column field="designation" header="Designation" sortable body={(item: UserRow) => item.designation ?? "—"} />
+          <Column field="birthday" header="Birthday" sortable body={(item: UserRow) => formatDay(item.birthday)} />
           <Column field="role" header="Role" sortable body={(item: UserRow) => <Badge variant={item.role === "admin" ? "info" : "neutral"} format>{item.role}</Badge>} />
           <Column align="right" style={{ width: 96 }} body={(item: UserRow) => (
             <div className="flex justify-end gap-1">
@@ -2084,6 +2089,13 @@ export function AdminUsersPage() {
               <Controller control={form.control} name={item.name} render={({ field }) => <Input type={item.type} placeholder={item.placeholder} {...field} />} />
             </FormField>
           ))}
+          <FormField label="Birthday" error={form.formState.errors.birthday?.message}>
+            <Controller
+              control={form.control}
+              name="birthday"
+              render={({ field }) => <DateInput value={field.value ?? ""} onChange={field.onChange} max={new Date().toISOString().slice(0, 10)} />}
+            />
+          </FormField>
           <FormField label="Role" required error={form.formState.errors.role?.message}>
             <Controller
               control={form.control}
@@ -2606,6 +2618,8 @@ export function AdminProjectsPage() {
                 ) : isPptxDocument(previewDoc.contentType, previewDoc.filename) &&
                   previewDoc.arrayBuffer ? (
                   <PptxPreviewPane arrayBuffer={previewDoc.arrayBuffer} />
+                ) : isTextDocument(previewDoc.contentType, previewDoc.filename) ? (
+                  <TextPreviewPane blobUrl={previewDoc.blobUrl} />
                 ) : (
                   <iframe
                     title={previewDoc.filename}
