@@ -491,8 +491,7 @@ export type DitherProps = Omit<ComponentProps<"div">, "children" | "color"> &
      */
     dotSize?: number
     /**
-     * Brightness of the field. 0 shows only the pointer glow, if
-     * `interactive` is on. Above 1 fills more.
+     * Brightness of the field. Above 1 fills more.
      * @default 0.75
      */
     intensity?: number
@@ -507,7 +506,7 @@ export type DitherProps = Omit<ComponentProps<"div">, "children" | "color"> &
      */
     fps?: number
     /**
-     * Brighten the field around the mouse, the pen or a held finger.
+     * Shift the dots around the mouse, the pen or a held finger as it moves.
      * @default false
      */
     interactive?: boolean
@@ -536,8 +535,10 @@ type Frame = {
   intensity: number
   matrix: 2 | 4 | 8
   time: number
-  /** x and y from 0 to 1 from the bottom-left corner, then 0 to 1 glow. */
+  /** x and y from 0 to 1 from the bottom-left corner, then 0 to 1 presence. */
   pointer: readonly [number, number, number]
+  /** Pointer velocity in CSS pixels per second, y up. */
+  motion: readonly [number, number]
 }
 
 /** `pending` means a shader is still compiling; draw again next frame. */
@@ -682,17 +683,21 @@ uniform float uGain;
 uniform int uColours;
 uniform vec4 uPal[6];
 ${BAYER}
+uniform vec2 uPointerVel;
 void main() {
   vec2 uv = gl_FragCoord.xy / uView;
-  float f = clamp(field(uv, uTime), 0.0, 1.0) * float(uColours - 1) * uGain;
   vec2 away = (uv - uPointer) * uSize;
-  float glow = uPointerOn * exp(-dot(away, away) / 28000.0);
-  float threshold = bayer(vec2(floor(gl_FragCoord.x), uView.y - 1.0 - floor(gl_FragCoord.y)));
+  float falloff = uPointerOn * exp(-dot(away, away) / 16000.0);
+  vec2 vel = uPointerVel;
+  vel *= min(1.0, 900.0 / max(length(vel), 1.0));
+  vec2 push = vel * falloff * 0.08;
+  uv -= push / uSize;
+  float f = clamp(field(uv, uTime), 0.0, 1.0) * float(uColours - 1) * uGain;
+  vec2 cell = gl_FragCoord.xy - push * (uView / uSize);
+  float threshold = bayer(vec2(floor(cell.x), uView.y - 1.0 - floor(cell.y)));
 #ifdef ONE_BIT
-  f += glow * 0.55;
   int idx = f > threshold ? 1 : 0;
 #else
-  f += glow * 1.4;
   int idx = int(clamp(floor(f + threshold), 0.0, float(uColours - 1)));
 #endif
   outColor = uPal[idx];
@@ -720,25 +725,31 @@ uniform int uCount;
 uniform float uIntensity;
 uniform vec2 uPointer;
 uniform float uPointerOn;
+uniform vec2 uPointerVel;
 out vec4 outColor;
 ${BAYER}
 void main() {
   vec2 uv = gl_FragCoord.xy / uView;
-  float base = texture(uField, uv).r;
-  float halo = textureLod(uField, uv, 1.0).r * 0.45
-    + textureLod(uField, uv, 2.2).r * 0.35
-    + textureLod(uField, uv, 3.4).r * 0.2;
+  // Drag nearby dots with the pointer. Brightness stays as the field drew it.
+  vec2 away = (uv - uPointer) * uSize;
+  float falloff = uPointerOn * exp(-dot(away, away) / 16000.0);
+  vec2 vel = uPointerVel;
+  vel *= min(1.0, 900.0 / max(length(vel), 1.0));
+  vec2 push = vel * falloff * 0.08;
+  vec2 sampleUv = uv - push / uSize;
+  float base = texture(uField, sampleUv).r;
+  float halo = textureLod(uField, sampleUv, 1.0).r * 0.45
+    + textureLod(uField, sampleUv, 2.2).r * 0.35
+    + textureLod(uField, sampleUv, 3.4).r * 0.2;
   float v = base + 0.55 * halo;
   float over = max(v - 0.85, 0.0);
   v = min(v, 0.85) + over / (1.0 + 4.0 * over);
   v = clamp(v * uIntensity, 0.0, 1.0);
-  // The pointer glow comes after intensity, so it shows on quiet fields too.
-  vec2 away = (uv - uPointer) * uSize;
-  v = min(v + uPointerOn * exp(-dot(away, away) / 28000.0) * (0.35 + 0.5 * v), 1.0);
   // Drop the faintest light, so empty areas stay empty instead of showing
   // a sparse, even grid.
   v = max(v - 0.02, 0.0) / 0.98;
-  float on = step(bayer(gl_FragCoord.xy), v);
+  // Slide the dot grid with the pointer so nearby particles travel with it.
+  float on = step(bayer(gl_FragCoord.xy - push * (uView / uSize)), v);
   float at = v * float(uCount - 1);
   int i = int(min(floor(at), float(uCount - 2)));
   outColor = mix(uStops[i], uStops[i + 1], at - float(i)) * on;
@@ -789,6 +800,7 @@ const PALETTE_UNIFORMS = [
   "uGain",
   "uColours",
   "uPal",
+  "uPointerVel",
   "uMatrix",
 ] as const
 const DITHER_UNIFORMS = [
@@ -799,6 +811,7 @@ const DITHER_UNIFORMS = [
   "uIntensity",
   "uPointer",
   "uPointerOn",
+  "uPointerVel",
   "uMatrix",
 ] as const
 
@@ -1128,7 +1141,7 @@ function createFieldRenderer(hub: Hub, target: Target, layer: Layer): Renderer {
     FIELD_UNIFORMS,
     { uMedia: 1, uNoise: 2 }
   )
-  const dither = program(hub, "dither", { text: DITHER }, DITHER_UNIFORMS, {
+  const dither = program(hub, "dither-stir-2", { text: DITHER }, DITHER_UNIFORMS, {
     uField: 0,
   })
   const fieldTexture = createTexture(gl, true)
@@ -1226,6 +1239,7 @@ function createFieldRenderer(hub: Hub, target: Target, layer: Layer): Renderer {
       gl.uniform1i(dither.loc.uMatrix, frame.matrix)
       gl.uniform2f(dither.loc.uPointer, frame.pointer[0], frame.pointer[1])
       gl.uniform1f(dither.loc.uPointerOn, frame.pointer[2])
+      gl.uniform2f(dither.loc.uPointerVel, frame.motion[0], frame.motion[1])
       gl.viewport(0, 0, view[0], view[1])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       present(hub, target, view[0], view[1])
@@ -1278,6 +1292,7 @@ function createPaletteRenderer(
       gl.uniform1i(entry.loc.uColours, frame.stops.length)
       gl.uniform4fv(entry.loc.uPal, colours)
       gl.uniform1i(entry.loc.uMatrix, frame.matrix)
+      gl.uniform2f(entry.loc.uPointerVel, frame.motion[0], frame.motion[1])
       gl.viewport(0, 0, view[0], view[1])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       present(hub, target, view[0], view[1])
@@ -1313,7 +1328,7 @@ function layerOf(
   const spec = PATTERNS[pattern]
   if ("palette" in spec) {
     return {
-      key: `palette:${pattern}`,
+      key: `palette-stir-2:${pattern}`,
       field: spec.field,
       start: PALETTE_START,
       palette: spec,
@@ -1544,12 +1559,14 @@ export function Dither({
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
     const pointer = { x: 0, y: 0, clientX: 0, clientY: 0, on: false, hover: 0 }
+    const motion = { vx: 0, vy: 0, lastX: 0, lastY: 0, primed: false }
     const frameData: Frame = {
       stops: [],
       intensity: live.current.intensity,
       matrix: 8,
       time: 0,
       pointer: [0, 0, 0],
+      motion: [0, 0],
     }
     let previous = 0
     let frame = 0
@@ -1574,6 +1591,7 @@ export function Dither({
         pointer.y / cssHeight,
         pointer.hover,
       ]
+      frameData.motion = [motion.vx, motion.vy]
       const result = renderer.draw(frameData)
       if (result === "ok") {
         target.canvas.dataset.ready = ""
@@ -1692,6 +1710,18 @@ export function Dither({
       const fading = pointer.hover > 0.002
       pointer.hover = ease(pointer.hover, inside ? 1 : 0, 4, dt)
       if (!inside && !fading) pointer.hover = 0
+      if (interactive && pointer.on && motion.primed && dt > 0) {
+        const rawX = (pointer.clientX - motion.lastX) / dt
+        const rawY = -(pointer.clientY - motion.lastY) / dt
+        const cap = (value: number) => Math.max(-1200, Math.min(1200, value))
+        motion.vx = ease(motion.vx, inside ? cap(rawX) : 0, 10, dt)
+        motion.vy = ease(motion.vy, inside ? cap(rawY) : 0, 10, dt)
+        motion.lastX = pointer.clientX
+        motion.lastY = pointer.clientY
+      } else {
+        motion.vx = ease(motion.vx, 0, 6, dt)
+        motion.vy = ease(motion.vy, 0, 6, dt)
+      }
       // A still image or a held frame only redraws while the glow moves.
       const animated = Boolean(video) || (!layer.media && speed !== 0)
       const moving = inside || fading || glowing
@@ -1728,15 +1758,24 @@ export function Dither({
       pointer.clientX = event.clientX
       pointer.clientY = event.clientY
       pointer.on = true
+      if (!motion.primed) {
+        motion.lastX = event.clientX
+        motion.lastY = event.clientY
+        motion.primed = true
+      }
     }
     const onLeave = () => {
       pointer.on = false
+      motion.primed = false
     }
     // Lifting the finger, or the browser taking over the touch to scroll,
     // fades the glow out. The listeners are passive, so scrolling is never
     // blocked.
     const onTouchEnd = (event: PointerEvent) => {
-      if (event.pointerType === "touch") pointer.on = false
+      if (event.pointerType === "touch") {
+        pointer.on = false
+        motion.primed = false
+      }
     }
 
     // A move to a screen with another pixel ratio changes the dot size
