@@ -584,8 +584,37 @@ class CalendarEventRead(ORMModel):
     final_reports: list[dict[str, Any]] = []
     recurrence_rule: str | None = None
     attendees: list[CalendarEventAttendeeRead] = []
+    project_name: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+
+class HolidayCreate(BaseModel):
+    day: date
+    name: str = Field(..., min_length=1, max_length=120)
+
+
+class HolidayRead(ORMModel):
+    id: int
+    day: date
+    name: str
+
+
+class CalendarDueItem(BaseModel):
+    kind: str
+    id: int
+    key: str
+    title: str
+    project_id: int
+    project_name: str
+    due_date: str
+    href: str
+
+
+class CalendarOverview(BaseModel):
+    events: list[CalendarEventRead] = []
+    holidays: list[HolidayRead] = []
+    dues: list[CalendarDueItem] = []
 
 
 class ApprovalRead(ORMModel):

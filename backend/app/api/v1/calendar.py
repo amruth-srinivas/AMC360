@@ -1,24 +1,34 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.api.deps import assert_can_manage_project, assert_project_access, get_current_user
+from app.api.deps import assert_can_manage_project, assert_project_access, get_current_user, require_roles
 from app.core.db import get_db
 from app.models.entities import (
     CalendarEvent,
     CalendarEventAttendee,
     CalendarEventStatus,
     CalendarEventTypeConfig,
+    Holiday,
+    Issue,
+    IssueAssignee,
+    IssueStatus,
+    IssueType,
     Project,
+    ProjectMember,
+    ProjectTeamLead,
     RoleEnum,
+    Ticket,
+    TicketStatus,
     User,
 )
 from app.schemas.common import (
+    CalendarDueItem,
     CalendarEventAttendeeRead,
     CalendarEventCreate,
     CalendarEventRead,
@@ -26,7 +36,10 @@ from app.schemas.common import (
     CalendarEventTypeConfigRead,
     CalendarEventTypeConfigUpdate,
     CalendarEventUpdate,
+    CalendarOverview,
     EventMinutes,
+    HolidayCreate,
+    HolidayRead,
     MessageResponse,
 )
 from app.services.crud import (
@@ -67,16 +80,47 @@ async def _attendee_reads(
     return mapping
 
 
+async def _project_names(db: AsyncSession, events: list[CalendarEvent]) -> dict[int, str]:
+    ids = {event.project_id for event in events if event.project_id}
+    if not ids:
+        return {}
+    rows = await db.execute(select(Project.id, Project.name).where(Project.id.in_(ids)))
+    return {project_id: name for project_id, name in rows.all()}
+
+
+async def _visible_project_ids(db: AsyncSession, user: User) -> set[int]:
+    member_ids = set(
+        (await db.execute(select(ProjectMember.project_id).where(ProjectMember.user_id == user.id))).scalars().all()
+    )
+    lead_ids = set(
+        (await db.execute(select(ProjectTeamLead.project_id).where(ProjectTeamLead.user_id == user.id))).scalars().all()
+    )
+    legacy = set((await db.execute(select(Project.id).where(Project.team_lead_id == user.id))).scalars().all())
+    return member_ids | lead_ids | legacy
+
+
 async def _to_event_read(
     db: AsyncSession,
     event: CalendarEvent,
     attendees: list[CalendarEventAttendeeRead] | None = None,
+    project_name: str | None = None,
 ) -> CalendarEventRead:
     if attendees is None:
         mapping = await _attendee_reads(db, [event.id])
         attendees = mapping.get(event.id, [])
+    if project_name is None and event.project_id:
+        project_name = (await _project_names(db, [event])).get(event.project_id)
     data = CalendarEventRead.model_validate(event)
-    return data.model_copy(update={"attendees": attendees})
+    return data.model_copy(update={"attendees": attendees, "project_name": project_name})
+
+
+async def _event_reads(db: AsyncSession, rows: list[CalendarEvent]) -> list[CalendarEventRead]:
+    mapping = await _attendee_reads(db, [item.id for item in rows])
+    names = await _project_names(db, rows)
+    return [
+        await _to_event_read(db, item, mapping.get(item.id, []), names.get(item.project_id) if item.project_id else None)
+        for item in rows
+    ]
 
 
 async def _default_attendee_ids(db: AsyncSession, project_id: int | None) -> list[int]:
@@ -173,10 +217,152 @@ async def list_events(
     if project_id:
         await assert_project_access(project_id, current_user, db)
         stmt = stmt.where(CalendarEvent.project_id == project_id)
+    elif current_user.role != RoleEnum.ADMIN:
+        project_ids = await _visible_project_ids(db, current_user)
+        attended = select(CalendarEventAttendee.event_id).where(CalendarEventAttendee.user_id == current_user.id)
+        stmt = stmt.where(
+            or_(
+                CalendarEvent.owner_id == current_user.id,
+                CalendarEvent.id.in_(attended),
+                CalendarEvent.project_id.in_(project_ids or {-1}),
+            )
+        )
     result = await db.execute(stmt)
     rows = list(result.scalars().all())
-    mapping = await _attendee_reads(db, [item.id for item in rows])
-    return [await _to_event_read(db, item, mapping.get(item.id, [])) for item in rows]
+    return await _event_reads(db, rows)
+
+
+@router.get("/holidays", response_model=list[HolidayRead])
+async def list_holidays(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[Holiday]:
+    del current_user
+    result = await db.execute(select(Holiday).order_by(Holiday.day.asc()))
+    return list(result.scalars().all())
+
+
+@router.post("/holidays", response_model=HolidayRead)
+async def add_holiday(
+    payload: HolidayCreate,
+    current_user: User = Depends(require_roles(RoleEnum.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> Holiday:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Holiday name is required")
+    existing = await db.execute(select(Holiday).where(Holiday.day == payload.day))
+    row = existing.scalar_one_or_none()
+    if row:
+        row.name = name
+        await db.commit()
+        await db.refresh(row)
+        return row
+    row = Holiday(day=payload.day, name=name, created_by=current_user.id)
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+@router.delete("/holidays/{holiday_id}", response_model=MessageResponse)
+async def remove_holiday(
+    holiday_id: int,
+    current_user: User = Depends(require_roles(RoleEnum.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    del current_user
+    row = await db.get(Holiday, holiday_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Holiday not found")
+    await db.delete(row)
+    await db.commit()
+    return MessageResponse(message="Holiday removed")
+
+
+@router.get("/overview", response_model=CalendarOverview)
+async def calendar_overview(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CalendarOverview:
+    events = await list_events(project_id=None, current_user=current_user, db=db)
+    holidays = await list_holidays(current_user=current_user, db=db)
+    assigned_ids = set(
+        (await db.execute(select(IssueAssignee.issue_id).where(IssueAssignee.user_id == current_user.id))).scalars().all()
+    )
+    issues = list(
+        (
+            await db.execute(
+                select(Issue).where(
+                    Issue.deleted_at.is_(None),
+                    Issue.due_date.is_not(None),
+                    Issue.status.in_(
+                        {
+                            IssueStatus.BACKLOG,
+                            IssueStatus.TODO,
+                            IssueStatus.IN_PROGRESS,
+                            IssueStatus.BLOCKED,
+                            IssueStatus.IN_REVIEW,
+                        }
+                    ),
+                    Issue.type.in_({IssueType.TASK, IssueType.BUG, IssueType.STORY}),
+                    or_(Issue.assignee_id == current_user.id, Issue.id.in_(assigned_ids or {-1})),
+                )
+            )
+        ).scalars().all()
+    )
+    tickets = list(
+        (
+            await db.execute(
+                select(Ticket).where(
+                    Ticket.assignee_id == current_user.id,
+                    Ticket.due_date.is_not(None),
+                    Ticket.status.in_({TicketStatus.OPEN, TicketStatus.IN_PROGRESS, TicketStatus.IN_REVIEW}),
+                )
+            )
+        ).scalars().all()
+    )
+    project_ids = {issue.project_id for issue in issues} | {ticket.project_id for ticket in tickets}
+    projects = {}
+    if project_ids:
+        projects = {
+            project.id: project.name
+            for project in (await db.execute(select(Project).where(Project.id.in_(project_ids)))).scalars().all()
+        }
+    dues: list[CalendarDueItem] = []
+    for issue in issues:
+        if issue.due_date is None:
+            continue
+        dues.append(
+            CalendarDueItem(
+                kind="issue",
+                id=issue.id,
+                key=issue.key,
+                title=issue.title,
+                project_id=issue.project_id,
+                project_name=projects.get(issue.project_id, "Project"),
+                due_date=issue.due_date.isoformat(),
+                href=f"/projects/{issue.project_id}?tab=issues&issue={issue.id}",
+            )
+        )
+    for ticket in tickets:
+        if ticket.due_date is None:
+            continue
+        due = ticket.due_date.date() if isinstance(ticket.due_date, datetime) else ticket.due_date
+        dues.append(
+            CalendarDueItem(
+                kind="ticket",
+                id=ticket.id,
+                key=ticket.ticket_number or str(ticket.id),
+                title=ticket.title,
+                project_id=ticket.project_id,
+                project_name=projects.get(ticket.project_id, "Project"),
+                due_date=due.isoformat() if isinstance(due, date) else str(due)[:10],
+                href=f"/tickets/{ticket.id}",
+            )
+        )
+    dues.sort(key=lambda item: (item.due_date, item.key))
+    return CalendarOverview(events=events, holidays=holidays, dues=dues)
 
 
 @router.post("", response_model=CalendarEventRead)

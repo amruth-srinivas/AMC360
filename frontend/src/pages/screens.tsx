@@ -16,10 +16,6 @@ import { EmptyState, PageHeader as BasePageHeader, Section } from "../components
 import { BarChart, CHART_COLORS, type Slice } from "../components/ui/charts";
 import { projectStatus } from "../lib/project-status";
 import { stripFormatting } from "../lib/rich-text";
-import FullCalendar from "@fullcalendar/react";
-import dayGridPlugin from "@fullcalendar/daygrid";
-import interactionPlugin from "@fullcalendar/interaction";
-import timeGridPlugin from "@fullcalendar/timegrid";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { useForm, useFieldArray, Controller, type FieldErrors } from "react-hook-form";
@@ -340,19 +336,6 @@ const ticketSchema = z.object({
   reported_on: z.string().optional(),
 });
 
-const calendarSchema = z.object({
-  project_id: z.coerce.number().optional(),
-  type: z.string().min(1),
-  title: z.string().min(2),
-  due_date: z.string().min(5),
-  owner_id: z.coerce.number(),
-  color: z.string().optional(),
-  meeting_link: z.string().optional(),
-  description: z.string().optional(),
-  status: z.enum(["scheduled", "in_progress", "done", "overdue", "cancelled"]).optional(),
-  is_milestone: z.boolean().optional(),
-});
-
 /** Adapts react-hook-form `register` output for the shared inputs, which forward native events when uncontrolled. */
 function bind<T extends { onChange: unknown }>(field: T) {
   return field as unknown as Omit<T, "onChange"> & { onChange: (value: string) => void };
@@ -548,13 +531,6 @@ function useApprovals() {
   return useQuery({
     queryKey: ["approvals"],
     queryFn: () => api.get<ApprovalRow[]>("/approvals"),
-  });
-}
-
-function useEvents() {
-  return useQuery({
-    queryKey: ["calendar"],
-    queryFn: () => api.get<EventRow[]>("/calendar"),
   });
 }
 
@@ -1750,88 +1726,7 @@ export function TicketDetailPage() {
   );
 }
 
-export function CalendarPage() {
-  const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const events = useEvents();
-  const projects = useProjects();
-  const form = useForm<z.infer<typeof calendarSchema>>({
-    resolver: zodResolver(calendarSchema),
-    defaultValues: { owner_id: user?.id ?? 1, type: "custom" },
-  });
-
-  const mutation = useMutation({
-    mutationFn: (values: z.infer<typeof calendarSchema>) => api.post("/calendar", values),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["calendar"] });
-      form.reset({ owner_id: user?.id ?? 1, type: "custom", title: "", due_date: "" });
-      toast.success("Event scheduled");
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  return (
-    <div>
-      <PageHeader title="Calendar" description="Shared operational due dates, reminders, and recurring support events." />
-      <div className="grid items-start gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
-        <Section title="Schedule event">
-          <form className="grid gap-4" onSubmit={form.handleSubmit((values) => mutation.mutate(values))}>
-            <Field label="Title" error={form.formState.errors.title?.message}>
-              <Input {...bind(form.register("title"))} />
-            </Field>
-            <Field label="Project">
-              <Select {...form.register("project_id")}>
-                <option value="">No project</option>
-                {(projects.data ?? []).map((project) => (
-                  <option key={project.id} value={project.id}>{project.name}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Type" error={form.formState.errors.type?.message}>
-              <Select {...form.register("type")}>
-                <option value="meeting">Meeting</option>
-                <option value="milestone">Milestone</option>
-                <option value="deadline">Deadline</option>
-                <option value="update">Update / Tracking</option>
-                <option value="custom">Custom</option>
-                <option value="health_check">Health Check</option>
-                <option value="db_restoration">DB Restoration</option>
-                <option value="report_due">Report Due</option>
-              </Select>
-            </Field>
-            <Field label="Due date" error={form.formState.errors.due_date?.message}>
-              <Input type="datetime-local" {...bind(form.register("due_date"))} />
-            </Field>
-            <Field label="Owner ID" error={form.formState.errors.owner_id?.message}>
-              <Input {...bind(form.register("owner_id"))} />
-            </Field>
-            <Button type="submit" loading={mutation.isPending}>Schedule event</Button>
-          </form>
-        </Section>
-        <Card className="min-w-0 p-4">
-          <FullCalendar
-            plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-            initialView="dayGridMonth"
-            height={720}
-            events={(events.data ?? []).map((event) => ({
-              id: String(event.id),
-              title: event.title,
-              start: event.start_at || event.due_date,
-              end: event.end_at || event.due_date,
-              color:
-                event.color ||
-                (event.status === "overdue"
-                  ? "#c8453b"
-                  : event.type === "custom"
-                    ? "#2563eb"
-                    : "#2f8f5b"),
-            }))}
-          />
-        </Card>
-      </div>
-    </div>
-  );
-}
+export { CalendarPage } from "../components/calendar-page";
 
 export function ApprovalsPage() {
   const queryClient = useQueryClient();

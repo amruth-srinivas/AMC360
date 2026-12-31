@@ -12,6 +12,7 @@ import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
 import { ProfilePage } from "./components/profile-page";
 import { TrackerPage } from "./components/tracker-page";
+import { CalendarPage } from "./components/calendar-page";
 import { GitHubIntegrationsPage } from "./components/github-integrations-page";
 import { ChatHeaderActions, ChatWorkspace } from "./features/chat/ChatWorkspace";
 import { UserAvatar } from "./components/ui/avatar";
@@ -25,7 +26,6 @@ import {
   AdminTemplatesPage,
   AdminUsersPage,
   ApprovalsPage,
-  CalendarPage,
   LoginPage,
   NewReportPage,
   ProjectDetailPage,
@@ -218,6 +218,7 @@ function AppLayout() {
             )}
             {link("/tracker", "Tracker")}
             {link("/profile", "Profile")}
+            {link("/calendar", "Calendar")}
             {user?.role === "admin" ? (
               <div className="ml-auto">
                 <NavDropdown
