@@ -55,6 +55,7 @@ export function FormDialog({
   onHide,
   footer,
   width = 640,
+  closable = true,
   children,
 }: {
   open: boolean;
@@ -62,6 +63,7 @@ export function FormDialog({
   onHide: () => void;
   footer?: ReactNode;
   width?: number;
+  closable?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -69,6 +71,8 @@ export function FormDialog({
       visible={open}
       header={title}
       footer={footer}
+      closable={closable}
+      closeOnEscape={closable}
       draggable={false}
       resizable={false}
       blockScroll

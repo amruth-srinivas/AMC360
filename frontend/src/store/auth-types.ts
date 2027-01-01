@@ -1,4 +1,4 @@
-export type AppRole = "admin" | "team_lead" | "team_member";
+export type AppRole = "admin" | "team_lead" | "team_member" | "intern";
 
 export type PresenceStatus =
   | "available"
@@ -26,5 +26,14 @@ export type CurrentUser = {
   website_url?: string | null;
   bio?: string | null;
   birthday?: string | null;
+  mentor_id?: number | null;
+  mentor_name?: string | null;
+  college_name?: string | null;
+  course?: string | null;
+  internship_start?: string | null;
+  internship_end?: string | null;
+  intern_profile_completed?: boolean;
+  project_ids?: number[];
+  project_names?: string[];
   has_seen_issues_tour?: boolean;
 };

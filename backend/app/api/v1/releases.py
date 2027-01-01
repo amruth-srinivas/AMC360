@@ -7,6 +7,7 @@ from app.api.deps import (
     assert_can_manage_project,
     assert_can_manage_report_library,
     assert_project_access,
+    deny_intern,
     get_current_user,
 )
 from app.core.db import get_db
@@ -38,7 +39,11 @@ from app.services.releases import (
     update_release,
 )
 
-router = APIRouter(prefix="/projects/{project_id}/releases", tags=["releases"])
+router = APIRouter(
+    prefix="/projects/{project_id}/releases",
+    tags=["releases"],
+    dependencies=[Depends(deny_intern)],
+)
 
 
 async def _load_managed_project(

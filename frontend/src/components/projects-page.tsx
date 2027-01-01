@@ -189,7 +189,7 @@ export function ProjectsPage() {
   const people = directory.data ?? [];
   const leadCandidates = people.filter((item) => item.role === "team_lead" || item.role === "admin");
   const memberCandidates = people.filter(
-    (item) => item.id !== user?.id && (item.role === "team_member" || item.role === "team_lead" || item.role === "admin"),
+    (item) => item.id !== user?.id && (item.role === "team_member" || item.role === "team_lead" || item.role === "admin" || item.role === "intern"),
   );
 
   const rows = useMemo<ProjectRow[]>(

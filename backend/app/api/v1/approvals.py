@@ -2,14 +2,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import deny_intern, get_current_user
 from app.core.db import get_db
 from app.models.entities import Approval, User
 from app.schemas.common import ApprovalDecision, ApprovalRead
 from app.services.crud import decide_generic_approval, get_required
 
 
-router = APIRouter(prefix="/approvals", tags=["approvals"])
+router = APIRouter(prefix="/approvals", tags=["approvals"], dependencies=[Depends(deny_intern)])
 
 
 @router.get("", response_model=list[ApprovalRead])

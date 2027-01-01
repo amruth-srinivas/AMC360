@@ -199,7 +199,7 @@ export function EditProfileDialog({
         email: values.email.trim(),
         employee_id: values.employee_id?.trim() ?? "",
         phone: values.phone?.trim() ?? "",
-        designation: values.designation?.trim() ?? "",
+        designation: user?.role === "intern" ? "" : values.designation?.trim() ?? "",
         birthday: values.birthday?.trim() || "",
         status_presence: values.status_presence,
         status_message: values.status_message?.trim() ?? "",
@@ -325,7 +325,7 @@ export function EditProfileDialog({
             {textField("employee_id", "Employee ID", "Employee ID")}
             {textField("email", "Email", "name@company.com", { required: true, type: "email" })}
             {textField("phone", "Phone", "Phone number")}
-            {textField("designation", "Designation", "Designation", { wide: true })}
+            {user?.role === "intern" ? null : textField("designation", "Designation", "Designation", { wide: true })}
             <FormField label="Birthday" error={form.formState.errors.birthday?.message}>
               <Controller
                 control={form.control}

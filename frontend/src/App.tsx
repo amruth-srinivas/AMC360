@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Menu } from "primereact/menu";
 import type { MenuItem } from "primereact/menuitem";
 import type React from "react";
@@ -8,6 +8,8 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate 
 import { BrandWordmark } from "./components/brand-mark";
 import { DashboardPage } from "./components/dashboard-page";
 import { BirthdayPrompt } from "./components/birthday-prompt";
+import { InternOnboarding } from "./components/intern-onboarding";
+import { InternsPage } from "./components/interns-page";
 import { EditProfileDialog } from "./components/edit-profile-dialog";
 import { ProjectsPage } from "./components/projects-page";
 import { ProfilePage } from "./components/profile-page";
@@ -20,6 +22,7 @@ import { presenceMeta } from "./components/ui/presence";
 import { ToastHost } from "./components/ui/toast";
 import { AuthProvider } from "./store/auth-provider";
 import { useAuth } from "./store/use-auth";
+import { api } from "./lib/api";
 import { cn, formatLabel } from "./lib/utils";
 import {
   AdminProjectsPage,
@@ -40,6 +43,7 @@ type NavItem = { to: string; label: string; icon: string };
 
 const adminItems: NavItem[] = [
   { to: "/admin/users", label: "Users", icon: "pi pi-users" },
+  { to: "/interns", label: "Interns", icon: "pi pi-id-card" },
   { to: "/admin/projects", label: "Manage projects", icon: "pi pi-folder" },
   { to: "/admin/templates", label: "Templates", icon: "pi pi-file" },
   { to: "/admin/integrations", label: "Integrations", icon: "pi pi-github" },
@@ -165,7 +169,7 @@ function UserMenu({ onEditProfile }: { onEditProfile: () => void }) {
         aria-label="Account menu"
         className="flex items-center gap-2.5 rounded px-1.5 py-1 transition-colors hover:bg-gray-100"
       >
-        <span className="hidden min-w-0 max-w-[200px] text-right md:block">
+        <span className="hidden min-w-0 max-w-[200px] text-right xl:block">
           <span className="block truncate text-[13px] font-medium leading-tight text-gray-900">{user.name}</span>
           <span className="block truncate text-[11.5px] leading-tight text-gray-500">
             {user.status_message?.trim() || user.designation || formatLabel(user.role)}
@@ -186,7 +190,14 @@ function AppLayout() {
   const isProjectWorkspace = /^\/projects\/\d+/.test(pathname);
   const isChat = pathname.startsWith("/chat");
   const canCreateProject = user?.role === "admin" || user?.role === "team_lead";
+  const isIntern = user?.role === "intern";
   const onProjects = pathname.startsWith("/projects");
+  const interns = useQuery({
+    queryKey: ["interns"],
+    queryFn: () => api.get<Array<{ id: number }>>("/interns"),
+    enabled: Boolean(user && user.role !== "intern"),
+  });
+  const showInterns = user?.role !== "admin" && Boolean(interns.data?.length);
 
   const link = (to: string, label: string) => (
     <span className="app-nav-item" data-active={pathname.startsWith(to)}>
@@ -216,15 +227,37 @@ function AppLayout() {
             ) : (
               link("/projects", "Projects")
             )}
-            {link("/tracker", "Tracker")}
+            {showInterns ? (
+              <NavDropdown
+                label="Tracker"
+                to="/tracker"
+                active={pathname.startsWith("/tracker") || pathname.startsWith("/interns")}
+                model={[
+                  {
+                    label: "Task tracker",
+                    icon: "pi pi-check-square",
+                    className: pathname.startsWith("/tracker") ? "app-nav-menu-active" : undefined,
+                    command: () => navigate("/tracker"),
+                  },
+                  {
+                    label: "Intern tracker",
+                    icon: "pi pi-id-card",
+                    className: pathname.startsWith("/interns") ? "app-nav-menu-active" : undefined,
+                    command: () => navigate("/interns"),
+                  },
+                ]}
+              />
+            ) : (
+              link("/tracker", "Tracker")
+            )}
             {link("/profile", "Profile")}
-            {link("/calendar", "Calendar")}
+            {isIntern ? null : link("/calendar", "Calendar")}
             {user?.role === "admin" ? (
               <div className="ml-auto">
                 <NavDropdown
                   label="Admin"
                   align="right"
-                  active={pathname.startsWith("/admin")}
+                  active={pathname.startsWith("/admin") || pathname.startsWith("/interns")}
                   model={adminItems.map((item) => ({
                     label: item.label,
                     icon: item.icon,
@@ -247,6 +280,7 @@ function AppLayout() {
 
       <EditProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <BirthdayPrompt />
+      <InternOnboarding />
 
         <main className={cn("w-full min-w-0 flex-1", isProjectWorkspace || isChat ? "flex min-h-0 flex-col" : "px-4 py-5 lg:px-6 lg:py-6")}>
           <div className={cn("w-full", isProjectWorkspace || isChat ? "flex min-h-0 flex-1 flex-col" : "mx-auto max-w-[1600px]")}>
@@ -258,17 +292,18 @@ function AppLayout() {
               <Route path="/chat/message/:messageId" element={<ChatWorkspace />} />
               <Route path="/projects" element={<ProjectsPage />} />
               <Route path="/projects/:id" element={<ProjectDetailPage />} />
-              <Route path="/projects/:id/releases" element={<ProjectDetailPage />} />
-              <Route path="/projects/:id/releases/:releaseId" element={<ProjectDetailPage />} />
-              <Route path="/reports" element={<ReportsPage />} />
-              <Route path="/reports/new" element={<NewReportPage />} />
-              <Route path="/tickets" element={<TicketsPage />} />
-              <Route path="/tickets/:id" element={<TicketDetailPage />} />
-              <Route path="/calendar" element={<CalendarPage />} />
-              <Route path="/approvals" element={<ApprovalsPage />} />
-              <Route path="/admin/users" element={<AdminUsersPage />} />
-              <Route path="/admin/projects" element={<AdminProjectsPage />} />
-              <Route path="/admin/templates" element={<AdminTemplatesPage />} />
+              <Route path="/projects/:id/releases" element={isIntern ? <Navigate to="/projects" replace /> : <ProjectDetailPage />} />
+              <Route path="/projects/:id/releases/:releaseId" element={isIntern ? <Navigate to="/projects" replace /> : <ProjectDetailPage />} />
+              <Route path="/reports" element={isIntern ? <Navigate to="/dashboard" replace /> : <ReportsPage />} />
+              <Route path="/reports/new" element={isIntern ? <Navigate to="/dashboard" replace /> : <NewReportPage />} />
+              <Route path="/tickets" element={isIntern ? <Navigate to="/dashboard" replace /> : <TicketsPage />} />
+              <Route path="/tickets/:id" element={isIntern ? <Navigate to="/dashboard" replace /> : <TicketDetailPage />} />
+              <Route path="/calendar" element={isIntern ? <Navigate to="/dashboard" replace /> : <CalendarPage />} />
+              <Route path="/interns" element={isIntern ? <Navigate to="/dashboard" replace /> : <InternsPage />} />
+              <Route path="/approvals" element={isIntern ? <Navigate to="/dashboard" replace /> : <ApprovalsPage />} />
+              <Route path="/admin/users" element={isIntern ? <Navigate to="/dashboard" replace /> : <AdminUsersPage />} />
+              <Route path="/admin/projects" element={isIntern ? <Navigate to="/dashboard" replace /> : <AdminProjectsPage />} />
+              <Route path="/admin/templates" element={isIntern ? <Navigate to="/dashboard" replace /> : <AdminTemplatesPage />} />
               <Route
                 path="/admin/integrations"
                 element={

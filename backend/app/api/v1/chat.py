@@ -24,6 +24,7 @@ from app.models.entities import (
     ChatReaction,
     ChatRequest,
     ChatRequestStatus,
+    RoleEnum,
     User,
 )
 from app.schemas.chat import (
@@ -51,6 +52,11 @@ from app.schemas.chat import (
 from app.services.storage import delete_object, get_object_bytes, upload_chat_file
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+def _deny_intern_delete(user: User) -> None:
+    if user.role == RoleEnum.INTERN:
+        raise HTTPException(status_code=403, detail="Interns cannot delete or clear chats or messages")
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/svg+xml"}
@@ -958,6 +964,7 @@ async def clear_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
+    _deny_intern_delete(current_user)
     conversation = await _conversation_for(db, conversation_id, current_user.id)
     await _wipe_direct_messages(db, conversation.id)
     conversation.last_message_at = None
@@ -971,6 +978,7 @@ async def delete_conversation(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
+    _deny_intern_delete(current_user)
     conversation = await _conversation_for(db, conversation_id, current_user.id)
     await _wipe_direct_messages(db, conversation.id)
     await db.execute(
@@ -1019,6 +1027,7 @@ async def delete_direct_message(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatMessageRead:
+    _deny_intern_delete(current_user)
     message = await db.get(ChatMessage, message_id)
     if message is None:
         raise HTTPException(status_code=404, detail="Message not found")
@@ -1335,6 +1344,7 @@ async def delete_group_message(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatMessageRead:
+    _deny_intern_delete(current_user)
     message = await db.get(ChatGroupMessage, message_id)
     if message is None:
         raise HTTPException(status_code=404, detail="Message not found")

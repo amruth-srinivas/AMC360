@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, is_project_manager, assert_can_manage_project
+from app.api.deps import deny_intern, get_current_user, is_project_manager, assert_can_manage_project
 from app.core.db import get_db
 from app.models.entities import (
     Approval,
@@ -46,8 +46,8 @@ from app.services.crud import (
 from app.services.storage import get_object_bytes, upload_ticket_attachment
 
 
-router = APIRouter(prefix="/tickets", tags=["tickets"])
-rca_router = APIRouter(prefix="/rca", tags=["rca"])
+router = APIRouter(prefix="/tickets", tags=["tickets"], dependencies=[Depends(deny_intern)])
+rca_router = APIRouter(prefix="/rca", tags=["rca"], dependencies=[Depends(deny_intern)])
 
 
 async def _user_name(db: AsyncSession, user_id: int | None) -> str | None:

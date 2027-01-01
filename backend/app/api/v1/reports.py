@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import deny_intern, get_current_user
 from app.core.db import get_db
 from app.models.entities import Approval, Project, ReportSubmission, RoleEnum, User
 from app.schemas.common import ApprovalDecision, ReportSubmissionCreate, ReportSubmissionRead
@@ -16,7 +16,7 @@ from app.services.crud import (
 )
 
 
-router = APIRouter(prefix="/reports", tags=["reports"])
+router = APIRouter(prefix="/reports", tags=["reports"], dependencies=[Depends(deny_intern)])
 
 
 @router.get("", response_model=list[ReportSubmissionRead])

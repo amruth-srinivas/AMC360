@@ -12,6 +12,7 @@ from app.models.entities import (
     IssueStatus,
     IssueType,
     Project,
+    RoleEnum,
     Ticket,
     TicketStatus,
     TrackerItem,
@@ -164,13 +165,15 @@ async def tracker_board(
             )
         ).scalars().all()
     )
-    tickets = list(
-        (
-            await db.execute(
-                select(Ticket).where(Ticket.assignee_id == current_user.id, Ticket.status.in_(OPEN_TICKET))
-            )
-        ).scalars().all()
-    )
+    tickets = []
+    if current_user.role != RoleEnum.INTERN:
+        tickets = list(
+            (
+                await db.execute(
+                    select(Ticket).where(Ticket.assignee_id == current_user.id, Ticket.status.in_(OPEN_TICKET))
+                )
+            ).scalars().all()
+        )
     project_ids = {issue.project_id for issue in issues} | {ticket.project_id for ticket in tickets}
     projects = {}
     if project_ids:

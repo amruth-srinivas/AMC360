@@ -290,7 +290,7 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
                 my_issues.append(_issue_item(issue, project, today, story=stories.get(issue.id)))
 
     my_tickets: list[DashboardWorkItem] = []
-    if visible:
+    if visible and user.role != RoleEnum.INTERN:
         ticket_result = await db.execute(
             select(Ticket).where(
                 Ticket.project_id.in_(visible),
@@ -325,12 +325,15 @@ async def build_dashboard(db: AsyncSession, user: User, *, now: datetime | None 
             CalendarEvent.start_at.between(week_start, week_end_dt),
         ),
     ]
-    event_result = await db.execute(
-        select(CalendarEvent).where(*event_filters).order_by(CalendarEvent.start_at.asc())
-    )
     week_events: list[DashboardEventItem] = []
+    event_result = None
+    if user.role != RoleEnum.INTERN:
+        event_result = await db.execute(
+            select(CalendarEvent).where(*event_filters).order_by(CalendarEvent.start_at.asc())
+        )
+    event_rows = event_result.scalars().all() if event_result is not None else []
     seen_events: set[int] = set()
-    for event in event_result.scalars().all():
+    for event in event_rows:
         if event.id in seen_events:
             continue
         seen_events.add(event.id)

@@ -12,6 +12,7 @@ import { formatDay, formatLabel } from "../lib/utils";
 import { useAuth } from "../store/use-auth";
 import type { CurrentUser } from "../store/auth-types";
 import { EditProfileDialog } from "./edit-profile-dialog";
+import { InternReportsPanel } from "./intern-reports";
 import { UserAvatar } from "./ui/avatar";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -116,7 +117,11 @@ export function ProfilePage() {
                   <h2 className="text-lg font-semibold text-gray-900">{details.name}</h2>
                   <Badge variant="neutral" format>{details.role}</Badge>
                 </div>
-                <p className="mt-0.5 text-[13px] text-gray-600">{details.designation || "No designation added"}</p>
+                {details.role === "intern" ? (
+                  details.college_name ? <p className="mt-0.5 text-[13px] text-gray-600">{details.college_name}</p> : null
+                ) : (
+                  <p className="mt-0.5 text-[13px] text-gray-600">{details.designation || "No designation added"}</p>
+                )}
                 <p className="mt-2 flex items-center gap-1.5 text-xs text-gray-600">
                   <span className={`h-2 w-2 rounded-full ${presence.dotClass}`} />
                   <span>
@@ -158,8 +163,24 @@ export function ProfilePage() {
               <Detail icon="pi pi-envelope" label="Email" value={details.email} />
               <Detail icon="pi pi-phone" label="Phone" value={details.phone} />
               <Detail icon="pi pi-gift" label="Birthday" value={formatDay(details.birthday)} />
-              <Detail icon="pi pi-briefcase" label="Designation" value={details.designation} />
+              {details.role === "intern" ? null : <Detail icon="pi pi-briefcase" label="Designation" value={details.designation} />}
               <Detail icon="pi pi-shield" label="Role" value={formatLabel(details.role)} />
+              {details.role === "intern" ? (
+                <>
+                  <Detail icon="pi pi-building" label="College" value={details.college_name} />
+                  <Detail icon="pi pi-book" label="Course" value={details.course} />
+                  <Detail
+                    icon="pi pi-calendar"
+                    label="Internship"
+                    value={
+                      details.internship_start && details.internship_end
+                        ? `${formatDay(details.internship_start)} – ${formatDay(details.internship_end)}`
+                        : null
+                    }
+                  />
+                  <Detail icon="pi pi-user" label="Mentor" value={details.mentor_name} />
+                </>
+              ) : null}
               <Detail icon="pi pi-calendar" label="Member since" value={formatDay(details.created_at)} />
               <Detail icon="pi pi-linkedin" label="LinkedIn" value={details.linkedin_url} />
               <Detail icon="pi pi-github" label="GitHub" value={details.github_url} />
@@ -196,6 +217,8 @@ export function ProfilePage() {
               </DataTable>
             </Section>
           </div>
+
+          {details.role === "intern" ? <InternReportsPanel canUpload /> : null}
 
           <Section title="Recently closed issues" meta={closed.length} flush>
             <DataTable

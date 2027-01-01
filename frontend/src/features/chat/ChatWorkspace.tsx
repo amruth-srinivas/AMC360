@@ -114,6 +114,7 @@ export function ChatWorkspace() {
   const [people, setPeople] = useState<ChatUserSearchItem[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [requestsOpen, setRequestsOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
   const [tab, setTab] = useState<"chat" | "files" | "photos">("chat");
   const [find, setFind] = useState("");
   const [findOpen, setFindOpen] = useState(false);
@@ -148,6 +149,11 @@ export function ChatWorkspace() {
   const selectedConversation = selection?.kind === "direct" ? conversations.find((item) => item.id === selection.id) : undefined;
   const selectedGroup = selection?.kind === "group" ? groups.find((item) => item.id === selection.id) : undefined;
   const pendingIncoming = requests.filter((item) => item.direction === "incoming" && item.status === "pending").length;
+  const canDeleteChat = user?.role !== "intern";
+  const visibleFriends = friends.filter((person) => {
+    const hay = `${person.name} ${person.employee_id || ""} ${person.designation || ""} ${person.email}`.toLowerCase();
+    return !query.trim() || hay.includes(query.trim().toLowerCase());
+  });
   const directory = useMemo(() => {
     const map = new Map<number, ChatPerson>();
     conversations.forEach((item) => map.set(item.other_user.id, item.other_user));
@@ -487,7 +493,7 @@ export function ChatWorkspace() {
   }
 
   async function removeMessage(message: ChatMessage) {
-    if (!selection) return;
+    if (!selection || !canDeleteChat) return;
     const path = selection.kind === "direct" ? `/chat/messages/${message.id}` : `/chat/groups/messages/${message.id}`;
     const updated = await api.delete<ChatMessage>(path);
     setMessages((current) => current.map((item) => (item.id === updated.id ? updated : item)));
@@ -556,10 +562,15 @@ export function ChatWorkspace() {
           }}
           onFocus={() => setSearchOpen(true)}
         />
-        <button type="button" className="chat-request-btn" aria-label="Requests and approvals" onClick={() => setRequestsOpen(true)}>
-          <i className="pi pi-inbox" />
-          {pendingIncoming ? <span className="chat-badge">{pendingIncoming}</span> : null}
-        </button>
+        <div className="chat-search-actions">
+          <button type="button" className="chat-request-btn" aria-label="Friends" onClick={() => setFriendsOpen(true)}>
+            <i className="pi pi-users" />
+          </button>
+          <button type="button" className="chat-request-btn" aria-label="Requests and approvals" onClick={() => setRequestsOpen(true)}>
+            <i className="pi pi-inbox" />
+            {pendingIncoming ? <span className="chat-badge">{pendingIncoming}</span> : null}
+          </button>
+        </div>
         {searchOpen && query.trim() ? (
           <div className="chat-search-pop">
             {people.map((person) => (
@@ -627,21 +638,6 @@ export function ChatWorkspace() {
               {item.unread_count ? <span className="chat-badge static">{item.unread_count}</span> : null}
             </button>
           ))}
-          <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Friends</p>
-          {friends.map((person) => (
-            <button
-              key={person.id}
-              type="button"
-              onClick={() => void showProfile(person.id)}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-gray-50"
-            >
-              <UserAvatar name={person.name} userId={person.id} hasAvatar={person.has_avatar} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium">{person.name}</span>
-                <span className="block truncate text-xs text-gray-500">{person.designation || person.employee_id || person.email}</span>
-              </span>
-            </button>
-          ))}
           <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Groups</p>
           {groups.map((group) => (
             <button
@@ -707,18 +703,22 @@ export function ChatWorkspace() {
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-gray-50" onClick={() => void api.patch(`/chat/conversations/${selectedConversation.id}/preferences`, { is_muted: !selectedConversation.is_muted }).then(loadLists)}>
                           {selectedConversation.is_muted ? "Unmute" : "Mute"}
                         </button>
+                        {canDeleteChat ? (
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-gray-50" onClick={() => setConfirm("delete")}>
                           Delete
                         </button>
+                        ) : null}
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-gray-50" onClick={() => { setTab("files"); setMoreOpen(false); }}>
                           Files
                         </button>
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-gray-50" onClick={() => { setTab("photos"); setMoreOpen(false); }}>
                           Photos
                         </button>
+                        {canDeleteChat ? (
                         <button type="button" className="block w-full px-3 py-1.5 text-left hover:bg-gray-50" onClick={() => setConfirm("clear")}>
                           Clear chat
                         </button>
+                        ) : null}
                         <button
                           type="button"
                           className="block w-full px-3 py-1.5 text-left hover:bg-gray-50"
@@ -828,7 +828,7 @@ export function ChatWorkspace() {
                               >
                                 Copy link
                               </button>
-                              {mine ? <button type="button" className="block w-full px-2 py-1 text-left" onClick={() => void removeMessage(message)}>Delete</button> : null}
+                              {mine && canDeleteChat ? <button type="button" className="block w-full px-2 py-1 text-left" onClick={() => void removeMessage(message)}>Delete</button> : null}
                               <button type="button" className="block w-full px-2 py-1 text-left text-gray-400" onClick={() => setMenuFor(null)}>Pin for everyone</button>
                               <button type="button" className="block w-full px-2 py-1 text-left text-gray-400" onClick={() => setMenuFor(null)}>Mark as unread</button>
                               <button type="button" className="block w-full px-2 py-1 text-left text-gray-400" onClick={() => setMenuFor(null)}>Translation</button>
@@ -869,9 +869,11 @@ export function ChatWorkspace() {
                                   <button type="button" title="Edit" aria-label="Edit" onClick={() => { setEditFor(message); setEditText(message.body || ""); }}>
                                     <i className="pi pi-pencil" />
                                   </button>
+                                  {canDeleteChat ? (
                                   <button type="button" title="Delete" aria-label="Delete" onClick={() => void removeMessage(message)}>
                                     <i className="pi pi-trash" />
                                   </button>
+                                  ) : null}
                                 </>
                               ) : null}
                               <button type="button" title="More" aria-label="More" onClick={() => setMenuFor(menuFor === message.id ? null : message.id)}>
@@ -981,6 +983,37 @@ export function ChatWorkspace() {
           )}
         </section>
       </div>
+
+      {friendsOpen ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30" onClick={() => setFriendsOpen(false)}>
+          <div className="w-[min(440px,calc(100vw-2rem))] rounded-lg bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-sm font-semibold">Friends</h2>
+              <button type="button" onClick={() => setFriendsOpen(false)} aria-label="Close friends">×</button>
+            </div>
+            <div className="max-h-80 overflow-auto">
+              {visibleFriends.map((person) => (
+                <button
+                  key={person.id}
+                  type="button"
+                  onClick={() => {
+                    setFriendsOpen(false);
+                    void showProfile(person.id);
+                  }}
+                  className="flex w-full items-center gap-2 rounded px-2 py-2 text-left hover:bg-gray-50"
+                >
+                  <UserAvatar name={person.name} userId={person.id} hasAvatar={person.has_avatar} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">{person.name}</span>
+                    <span className="block truncate text-xs text-gray-500">{person.designation || person.employee_id || person.email}</span>
+                  </span>
+                </button>
+              ))}
+              {visibleFriends.length === 0 ? <p className="text-sm text-gray-500">No friends yet.</p> : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {requestsOpen ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30" onClick={() => setRequestsOpen(false)}>

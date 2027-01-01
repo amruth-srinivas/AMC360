@@ -7,7 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from app.api.deps import assert_can_manage_project, assert_project_access, get_current_user, require_roles
+from app.api.deps import assert_can_manage_project, assert_project_access, deny_intern, get_current_user, require_roles
 from app.core.db import get_db
 from app.models.entities import (
     CalendarEvent,
@@ -58,7 +58,7 @@ from app.services.crud import (
 from app.services.storage import delete_object, get_object_bytes, upload_calendar_final_report
 
 
-router = APIRouter(prefix="/calendar", tags=["calendar"])
+router = APIRouter(prefix="/calendar", tags=["calendar"], dependencies=[Depends(deny_intern)])
 
 
 async def _attendee_reads(

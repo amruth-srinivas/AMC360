@@ -83,11 +83,13 @@ async def create_user(db: AsyncSession, payload: UserCreate) -> User:
         employee_id=payload.employee_id,
         email=payload.email,
         phone=payload.phone,
-        designation=payload.designation,
+        designation=None if payload.role.value == "intern" else payload.designation,
         birthday=payload.birthday,
+        mentor_id=payload.mentor_id if payload.role.value == "intern" else None,
         hashed_password=get_password_hash(payload.password),
         role=payload.role,
         is_active=payload.is_active,
+        intern_profile_completed=False,
     )
     db.add(user)
     await db.commit()
@@ -97,6 +99,7 @@ async def create_user(db: AsyncSession, payload: UserCreate) -> User:
 
 async def update_user(db: AsyncSession, user: User, payload: UserUpdate) -> User:
     updates = payload.model_dump(exclude_unset=True)
+    updates.pop("project_ids", None)
     if "password" in updates:
         updates["hashed_password"] = get_password_hash(updates.pop("password"))
     for key, value in updates.items():

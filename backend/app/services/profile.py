@@ -16,6 +16,7 @@ from app.models.entities import (
     User,
 )
 from app.schemas.common import ProfileIssueItem, ProfileProjectItem, ProfileRead, UserRead
+from app.services.interns import serialize_user
 
 WORK_TYPES = {IssueType.TASK, IssueType.BUG, IssueType.STORY}
 OPEN_STATUSES = {
@@ -99,7 +100,7 @@ async def build_profile(db: AsyncSession, user: User) -> ProfileRead:
         )
 
     return ProfileRead(
-        user=UserRead.model_validate(user),
+        user=await serialize_user(db, user),
         projects=projects,
         issues_assigned=len(assigned),
         issues_open=sum(1 for issue in assigned if issue.status in OPEN_STATUSES),

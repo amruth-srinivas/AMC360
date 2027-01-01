@@ -24,7 +24,8 @@ export function BirthdayPrompt() {
   const [saving, setSaving] = useState(false);
   const [later, setLater] = useState(() => sessionStorage.getItem(LATER_KEY) === "1");
 
-  const open = Boolean(user && !user.birthday && !later);
+  const internNeedsProfile = user?.role === "intern" && !user.intern_profile_completed;
+  const open = Boolean(user && !user.birthday && !later && !internNeedsProfile);
 
   const dismiss = () => {
     sessionStorage.setItem(LATER_KEY, "1");

@@ -11,6 +11,7 @@ from app.core.security import create_access_token, verify_password
 from app.models.entities import User
 from app.schemas.common import LoginRequest, ProfileRead, TokenResponse, UserRead, UserSelfUpdate, UserUpdate
 from app.services.crud import update_user
+from app.services.interns import serialize_user
 from app.services.profile import build_profile
 from app.services.storage import delete_object, get_object_bytes, upload_user_avatar
 
@@ -27,8 +28,8 @@ ALLOWED_AVATAR_TYPES = {
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
 
 
-def _to_user_read(user: User) -> UserRead:
-    return UserRead.model_validate(user)
+async def _to_user_read(db, user: User) -> UserRead:
+    return await serialize_user(db, user)
 
 
 AVATAR_NO_STORE = {
@@ -57,12 +58,15 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> To
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     token = create_access_token(user.id)
-    return TokenResponse(access_token=token, user=_to_user_read(user))
+    return TokenResponse(access_token=token, user=await _to_user_read(db, user))
 
 
 @router.get("/me", response_model=UserRead)
-async def me(current_user: User = Depends(get_current_user)) -> UserRead:
-    return _to_user_read(current_user)
+async def me(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> UserRead:
+    return await _to_user_read(db, current_user)
 
 
 @router.get("/me/profile", response_model=ProfileRead)
@@ -80,9 +84,9 @@ async def mark_issues_tour_seen(
 ) -> UserRead:
     """Record that the user has completed or skipped the Issues walkthrough."""
     if current_user.has_seen_issues_tour:
-        return _to_user_read(current_user)
+        return await _to_user_read(db, current_user)
     user = await update_user(db, current_user, UserUpdate(has_seen_issues_tour=True))
-    return _to_user_read(user)
+    return await _to_user_read(db, user)
 
 
 @router.put("/me", response_model=UserRead)
@@ -106,6 +110,8 @@ async def update_me(
     ):
         if key in updates and isinstance(updates[key], str) and not updates[key].strip():
             updates[key] = None
+    if current_user.role.value == "intern":
+        updates.pop("designation", None)
     if "birthday" in updates and updates["birthday"] is not None:
         birthday = updates["birthday"]
         if birthday > date.today():
@@ -113,7 +119,7 @@ async def update_me(
         if birthday.year < 1920:
             raise HTTPException(status_code=400, detail="Enter a valid birthday")
     user = await update_user(db, current_user, UserUpdate(**updates))
-    return _to_user_read(user)
+    return await _to_user_read(db, user)
 
 
 @router.put("/me/avatar", response_model=UserRead)
@@ -146,7 +152,7 @@ async def upload_my_avatar(
     )
     if old_key and old_key != object_key:
         delete_object(old_key)
-    return _to_user_read(user)
+    return await _to_user_read(db, user)
 
 
 @router.delete("/me/avatar", response_model=UserRead)
@@ -161,7 +167,7 @@ async def delete_my_avatar(
         UserUpdate(avatar_object_key=None, avatar_content_type=None),
     )
     delete_object(old_key)
-    return _to_user_read(user)
+    return await _to_user_read(db, user)
 
 
 @router.get("/me/avatar")

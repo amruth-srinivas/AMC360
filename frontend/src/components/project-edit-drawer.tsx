@@ -85,7 +85,7 @@ export function ProjectEditDrawer({
       <ProjectFormFields
         form={form}
         leads={people.filter((user) => user.role === "team_lead" || user.role === "admin")}
-        members={people.filter((user) => user.role === "team_member" || assigned.has(user.id))}
+        members={people.filter((user) => user.role === "team_member" || user.role === "intern" || assigned.has(user.id))}
         loadingPeople={users.isLoading}
         repositories={githubRepos.data}
         statusHint={form.watch("status") === "active" ? "Active projects include epics, stories, sprints and the Issues tab." : undefined}

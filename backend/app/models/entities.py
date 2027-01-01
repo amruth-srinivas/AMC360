@@ -36,6 +36,13 @@ class RoleEnum(StrEnum):
     ADMIN = "admin"
     TEAM_LEAD = "team_lead"
     TEAM_MEMBER = "team_member"
+    INTERN = "intern"
+
+
+class InternReportKind(StrEnum):
+    WEEKLY = "weekly"
+    INTERNSHIP = "internship"
+    OTHER = "other"
 
 
 class UserPresenceStatus(StrEnum):
@@ -239,6 +246,12 @@ class User(Base):
     website_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     bio: Mapped[str | None] = mapped_column(String(500), nullable=True)
     birthday: Mapped[date | None] = mapped_column(Date, nullable=True)
+    mentor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True, index=True)
+    college_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    course: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    internship_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    internship_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    intern_profile_completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     has_seen_issues_tour: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -631,6 +644,28 @@ class CalendarEventAttendee(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class InternReport(Base):
+    __tablename__ = "intern_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    intern_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind: Mapped[InternReportKind] = mapped_column(enum_column(InternReportKind), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    period_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    object_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reviewed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

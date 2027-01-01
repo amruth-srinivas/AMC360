@@ -74,7 +74,7 @@ type DashboardReportItem = {
 
 type DashboardPayload = {
   display_name: string;
-  role: "admin" | "team_lead" | "team_member";
+  role: "admin" | "team_lead" | "team_member" | "intern";
   is_lead: boolean;
   counts: {
     due_today: number;
@@ -203,6 +203,7 @@ export function DashboardPage() {
   const name = (data?.display_name || user?.name || "").trim().split(/\s+/)[0];
   const showLead = Boolean(data?.is_lead || data?.role === "admin");
   const showAdmin = data?.role === "admin";
+  const isIntern = user?.role === "intern" || data?.role === "intern";
 
   const myWork = (data?.my_work ?? []).slice(0, WORK_LIMIT);
   const events = (data?.week_events ?? []).slice(0, SIDE_LIMIT);
@@ -317,7 +318,7 @@ export function DashboardPage() {
       ) : (
         <div className="space-y-4">
           <div className="ui-metrics">
-            <Metric label="Open work" value={openWork} note="Issues and tickets assigned to you" />
+            <Metric label="Open work" value={openWork} note={isIntern ? "Issues assigned to you" : "Issues and tickets assigned to you"} />
             <Metric label="Issues closed" value={counts?.issues_closed ?? 0} note={`${counts?.issues_open ?? 0} issues still open`} />
             <Metric label="Overdue" value={counts?.overdue ?? 0} note="Past the due date" alert />
             {showLead ? (
@@ -374,7 +375,7 @@ export function DashboardPage() {
               </DataTable>
             </Section>
 
-            <Section title="Upcoming events" meta={counts?.upcoming_events ?? 0} flush action={<Link to="/calendar" className="ui-link">Calendar</Link>}>
+            {isIntern ? null : <Section title="Upcoming events" meta={counts?.upcoming_events ?? 0} flush action={<Link to="/calendar" className="ui-link">Calendar</Link>}>
               <Rows empty={!events.length} icon="pi pi-calendar" text="No events scheduled this week.">
                 {events.map((event) => {
                   const start = new Date(event.start_at);
@@ -396,7 +397,7 @@ export function DashboardPage() {
                   );
                 })}
               </Rows>
-            </Section>
+            </Section>}
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
@@ -462,7 +463,7 @@ export function DashboardPage() {
                   </Section>
                 ) : null}
               </>
-            ) : (
+            ) : isIntern ? null : (
               reportsSection
             )}
           </div>

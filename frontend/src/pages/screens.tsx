@@ -256,14 +256,29 @@ const userSchema = z.object({
   employee_id: z.string().min(1, "Employee ID is required"),
   email: z.string().email("Enter a valid email"),
   phone: z.string().min(10, "Phone must be at least 10 digits"),
-  designation: z.string().min(2, "Designation is required"),
-  birthday: z.string().optional().or(z.literal("")),
-  role: z.enum(["admin", "team_lead", "team_member"]),
+  designation: z.string().optional().or(z.literal("")),
+      birthday: z.string().optional().or(z.literal("")),
+  role: z.enum(["admin", "team_lead", "team_member", "intern"]),
+  mentor_id: z.string().optional(),
+  project_ids: z.array(z.number()).optional(),
   password: z
     .string()
     .refine((value) => value.length === 0 || value.length >= 8, {
       message: "Password must be at least 8 characters",
     }),
+}).superRefine((values, ctx) => {
+  if (values.role === "intern") {
+    if (!values.mentor_id) {
+      ctx.addIssue({ code: "custom", path: ["mentor_id"], message: "Choose a mentor" });
+    }
+    if (!values.project_ids?.length) {
+      ctx.addIssue({ code: "custom", path: ["project_ids"], message: "Assign at least one project" });
+    }
+    return;
+  }
+  if ((values.designation ?? "").trim().length < 2) {
+    ctx.addIssue({ code: "custom", path: ["designation"], message: "Designation is required" });
+  }
 });
 
 const contactPersonSchema = z.object({
@@ -513,24 +528,27 @@ function useProjects() {
   });
 }
 
-function useTickets() {
+function useTickets(enabled = true) {
   return useQuery({
     queryKey: ["tickets"],
     queryFn: () => api.get<TicketRow[]>("/tickets"),
+    enabled,
   });
 }
 
-function useReports() {
+function useReports(enabled = true) {
   return useQuery({
     queryKey: ["reports"],
     queryFn: () => api.get<ReportRow[]>("/reports"),
+    enabled,
   });
 }
 
-function useApprovals() {
+function useApprovals(enabled = true) {
   return useQuery({
     queryKey: ["approvals"],
     queryFn: () => api.get<ApprovalRow[]>("/approvals"),
+    enabled,
   });
 }
 
@@ -641,24 +659,26 @@ export function ProjectDetailPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const projects = useProjects();
-  const reports = useReports();
-  const tickets = useTickets();
-  const approvals = useApprovals();
+  const isIntern = user?.role === "intern";
+  const reports = useReports(!isIntern);
+  const tickets = useTickets(!isIntern);
+  const approvals = useApprovals(!isIntern);
   const projectEventsQuery = useQuery({
     queryKey: ["calendar", projectId],
     queryFn: () => api.get<EventRow[]>(`/calendar?project_id=${projectId}`),
-    enabled: Number.isFinite(projectId) && projectId > 0,
+    enabled: !isIntern && Number.isFinite(projectId) && projectId > 0,
   });
   const reportTypesQuery = useQuery({
     queryKey: ["project-report-types", projectId],
     queryFn: () => api.get<ReportType[]>(`/projects/${projectId}/report-types`),
-    enabled: Number.isFinite(projectId) && projectId > 0,
+    enabled: !isIntern && Number.isFinite(projectId) && projectId > 0,
   });
 
   type ProjectTab = "details" | "tickets" | "reports" | "calendar" | "approvals" | "issues" | "releases";
   const [activeTab, setActiveTab] = useState<ProjectTab>(() => {
-    if (location.pathname.includes("/releases")) return "releases";
     const tab = new URLSearchParams(location.search).get("tab");
+    if (user?.role === "intern") return tab === "issues" ? "issues" : "details";
+    if (location.pathname.includes("/releases")) return "releases";
     if (
       tab === "tickets" ||
       tab === "reports" ||
@@ -742,12 +762,17 @@ export function ProjectDetailPage() {
     const tab = searchParams.get("tab");
     const issue = Number(searchParams.get("issue"));
     if (location.pathname.includes("/releases")) return;
+    if (isIntern) {
+      setActiveTab(tab === "issues" && hasProjectManagement ? "issues" : "details");
+      if (Number.isFinite(issue) && issue > 0) setIssuesFocusId(issue);
+      return;
+    }
     if (tab === "issues" && hasProjectManagement) setActiveTab("issues");
     if (tab === "tickets" || tab === "reports" || tab === "calendar") setActiveTab(tab);
     if (tab === "approvals" && canManageReports) setActiveTab("approvals");
     if (tab === "releases" && showReleasesTab) setActiveTab("releases");
     if (Number.isFinite(issue) && issue > 0) setIssuesFocusId(issue);
-  }, [searchParams, location.pathname, hasProjectManagement, canManageReports, showReleasesTab]);
+  }, [searchParams, location.pathname, hasProjectManagement, canManageReports, showReleasesTab, isIntern]);
 
   useEffect(() => {
     if (!location.pathname.includes("/releases")) return;
@@ -793,21 +818,26 @@ export function ProjectDetailPage() {
     },
   });
 
-  const tabs = [
-    { id: "details" as const, label: "Details" },
-    { id: "tickets" as const, label: "Tickets", count: projectTickets.length },
-    {
-      id: "reports" as const,
-      label: "Reports",
-      count: reportLibraryDocs || reportLibraryTypes.length || projectReports.length,
-    },
-    { id: "calendar" as const, label: "Calendar", count: projectEvents.length },
-    ...(canManageReports
-      ? [{ id: "approvals" as const, label: "Approvals", count: projectApprovals.length }]
-      : []),
-    ...(hasProjectManagement ? [{ id: "issues" as const, label: "Issues" }] : []),
-    ...(showReleasesTab ? [{ id: "releases" as const, label: "Releases" }] : []),
-  ];
+  const tabs = isIntern
+    ? [
+        { id: "details" as const, label: "Details" },
+        ...(hasProjectManagement ? [{ id: "issues" as const, label: "Issues" }] : []),
+      ]
+    : [
+        { id: "details" as const, label: "Details" },
+        { id: "tickets" as const, label: "Tickets", count: projectTickets.length },
+        {
+          id: "reports" as const,
+          label: "Reports",
+          count: reportLibraryDocs || reportLibraryTypes.length || projectReports.length,
+        },
+        { id: "calendar" as const, label: "Calendar", count: projectEvents.length },
+        ...(canManageReports
+          ? [{ id: "approvals" as const, label: "Approvals", count: projectApprovals.length }]
+          : []),
+        ...(hasProjectManagement ? [{ id: "issues" as const, label: "Issues" }] : []),
+        ...(showReleasesTab ? [{ id: "releases" as const, label: "Releases" }] : []),
+      ];
 
   async function openDocumentPreview(document: ProjectDocument) {
     try {
@@ -958,12 +988,20 @@ export function ProjectDetailPage() {
         {activeTab === "details" && project ? (
           <div className="mx-auto w-full max-w-[1600px] space-y-4">
             <div className="ui-metrics">
-              {[
-                { label: "Open tickets", value: openTickets.length, note: `${openTickets.filter((t) => t.priority === "P1").length} at P1 priority` },
-                { label: "Resolved tickets", value: projectTickets.length - openTickets.length, note: `${projectTickets.length} raised in total` },
-                { label: "Scheduled events", value: upcoming, note: `${projectEvents.length} on the calendar` },
-                { label: "Team size", value: teamLeads.length + members.length, note: `${teamLeads.length} ${teamLeads.length === 1 ? "lead" : "leads"}, ${members.length} ${members.length === 1 ? "member" : "members"}` },
-              ].map((metric) => (
+              {(isIntern
+                ? [
+                    { label: "Team size", value: teamLeads.length + members.length, note: `${teamLeads.length} ${teamLeads.length === 1 ? "lead" : "leads"}, ${members.length} ${members.length === 1 ? "member" : "members"}` },
+                    { label: "Documents", value: documents.length, note: "Files shared on this project" },
+                    { label: "Point of contact", value: contacts.length, note: "People listed for this client" },
+                    { label: "Status", value: status?.label ?? "—", note: project.project_no },
+                  ]
+                : [
+                    { label: "Open tickets", value: openTickets.length, note: `${openTickets.filter((t) => t.priority === "P1").length} at P1 priority` },
+                    { label: "Resolved tickets", value: projectTickets.length - openTickets.length, note: `${projectTickets.length} raised in total` },
+                    { label: "Scheduled events", value: upcoming, note: `${projectEvents.length} on the calendar` },
+                    { label: "Team size", value: teamLeads.length + members.length, note: `${teamLeads.length} ${teamLeads.length === 1 ? "lead" : "leads"}, ${members.length} ${members.length === 1 ? "member" : "members"}` },
+                  ]
+              ).map((metric) => (
                 <div key={metric.label} className="ui-metric">
                   <p className="ui-overline">{metric.label}</p>
                   <p className="ui-metric-value mt-1.5">{metric.value}</p>
@@ -1082,14 +1120,16 @@ export function ProjectDetailPage() {
                   )}
                 </Section>
 
+                {isIntern ? null : (
                 <Section
                   title="Tickets by status"
                   action={<button type="button" className="ui-link" onClick={() => goToProjectTab("tickets")}>View tickets</button>}
                 >
                   <BarChart slices={ticketSlices} horizontal />
                 </Section>
+                )}
 
-                {(hasProjectManagement || user?.role === "admin") && project ? (
+                {!isIntern && (hasProjectManagement || user?.role === "admin") && project ? (
                   <Section
                     title="Project management"
                     action={
@@ -1130,7 +1170,7 @@ export function ProjectDetailPage() {
           </div>
         ) : null}
 
-        {activeTab === "tickets" ? (
+        {!isIntern && activeTab === "tickets" ? (
           <ProjectTicketsPanel projectId={projectId} canManage={canManageReports} />
         ) : null}
 
@@ -1150,7 +1190,7 @@ export function ProjectDetailPage() {
           </div>
         ) : null}
 
-        {activeTab === "releases" && showReleasesTab ? (
+        {!isIntern && activeTab === "releases" && showReleasesTab ? (
           <ProjectReleasesPanel
             projectId={projectId}
             canPublish={canManageReports}
@@ -1165,7 +1205,7 @@ export function ProjectDetailPage() {
           />
         ) : null}
 
-        {activeTab === "reports" ? (
+        {!isIntern && activeTab === "reports" ? (
           <ProjectReportLibrary
             projectId={projectId}
             canManage={canManageReports}
@@ -1173,7 +1213,7 @@ export function ProjectDetailPage() {
           />
         ) : null}
 
-        {activeTab === "calendar" ? (
+        {!isIntern && activeTab === "calendar" ? (
           <ProjectCalendarPanel
             projectId={projectId}
             canManage={canManageReports}
@@ -1184,7 +1224,7 @@ export function ProjectDetailPage() {
           />
         ) : null}
 
-        {activeTab === "approvals" ? (
+        {!isIntern && activeTab === "approvals" ? (
           <Section title="Approvals" meta={projectApprovals.length} flush>
             <ApprovalsTable
               rows={projectApprovals}
@@ -1771,6 +1811,8 @@ export function AdminUsersPage() {
     designation: string | null;
     birthday: string | null;
     role: string;
+    mentor_id?: number | null;
+    project_ids?: number[];
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
   const [userQuery, setUserQuery] = useState("");
@@ -1790,10 +1832,11 @@ export function AdminUsersPage() {
           role: string;
           is_active: boolean;
           has_avatar?: boolean;
+          mentor_id?: number | null;
+          project_ids?: number[];
         }>
       >("/users"),
   });
-
   const form = useForm<z.infer<typeof userSchema>>({
     resolver: zodResolver(userSchema),
     defaultValues: {
@@ -1804,13 +1847,28 @@ export function AdminUsersPage() {
       phone: "",
       designation: "",
       birthday: "",
+      mentor_id: "",
+      project_ids: [],
       password: "",
     },
   });
+  const projects = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => api.get<Array<{ id: number; name: string }>>("/projects"),
+    enabled: formOpen,
+  });
+  const selectedRole = form.watch("role");
+  const selectedProjects = form.watch("project_ids") ?? [];
 
   const createMutation = useMutation({
     mutationFn: (values: z.infer<typeof userSchema>) =>
-      api.post("/users", { ...values, birthday: values.birthday || null }),
+      api.post("/users", {
+        ...values,
+        birthday: values.birthday || null,
+        designation: values.role === "intern" ? null : values.designation,
+        mentor_id: values.role === "intern" && values.mentor_id ? Number(values.mentor_id) : null,
+        project_ids: values.role === "intern" ? values.project_ids ?? [] : [],
+      }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["users"] });
       toast.success("User created");
@@ -1821,7 +1879,13 @@ export function AdminUsersPage() {
 
   const updateMutation = useMutation({
     mutationFn: ({ id, values }: { id: number; values: Partial<z.infer<typeof userSchema>> }) =>
-      api.put(`/users/${id}`, { ...values, birthday: values.birthday || null }),
+      api.put(`/users/${id}`, {
+        ...values,
+        birthday: values.birthday || null,
+        designation: values.role === "intern" ? null : values.designation,
+        mentor_id: values.role === "intern" && values.mentor_id ? Number(values.mentor_id) : null,
+        project_ids: values.role === "intern" ? values.project_ids ?? [] : undefined,
+      }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["users"] });
       toast.success("User updated");
@@ -1850,6 +1914,8 @@ export function AdminUsersPage() {
       phone: "",
       designation: "",
       birthday: "",
+      mentor_id: "",
+      project_ids: [],
       password: "",
     });
     setFormOpen(true);
@@ -1865,6 +1931,8 @@ export function AdminUsersPage() {
       designation: user.designation ?? "",
       birthday: user.birthday ?? "",
       role: user.role as z.infer<typeof userSchema>["role"],
+      mentor_id: user.mentor_id ? String(user.mentor_id) : "",
+      project_ids: user.project_ids ?? [],
       password: "",
     });
     setFormOpen(true);
@@ -1881,6 +1949,8 @@ export function AdminUsersPage() {
       phone: "",
       designation: "",
       birthday: "",
+      mentor_id: "",
+      project_ids: [],
       password: "",
     });
   }
@@ -1947,7 +2017,7 @@ export function AdminUsersPage() {
           <Column field="employee_id" header="Employee ID" sortable body={(item: UserRow) => <span className="font-mono text-xs">{item.employee_id ?? "—"}</span>} />
           <Column field="email" header="Email" sortable />
           <Column field="phone" header="Phone" body={(item: UserRow) => item.phone ?? "—"} />
-          <Column field="designation" header="Designation" sortable body={(item: UserRow) => item.designation ?? "—"} />
+          <Column field="designation" header="Designation" sortable body={(item: UserRow) => (item.role === "intern" ? "—" : item.designation ?? "—")} />
           <Column field="birthday" header="Birthday" sortable body={(item: UserRow) => formatDay(item.birthday)} />
           <Column field="role" header="Role" sortable body={(item: UserRow) => <Badge variant={item.role === "admin" ? "info" : "neutral"} format>{item.role}</Badge>} />
           <Column align="right" style={{ width: 96 }} body={(item: UserRow) => (
@@ -1979,8 +2049,10 @@ export function AdminUsersPage() {
             toast.error(first ? String(first) : "Please fix the highlighted fields");
           })}
         >
-          {userFields.map((item) => (
-            <FormField key={item.name} label={item.label} required error={form.formState.errors[item.name]?.message}>
+          {userFields
+            .filter((item) => item.name !== "designation" || selectedRole !== "intern")
+            .map((item) => (
+            <FormField key={item.name} label={item.label} required={item.name !== "designation" || selectedRole !== "intern"} error={form.formState.errors[item.name]?.message}>
               <Controller control={form.control} name={item.name} render={({ field }) => <Input type={item.type} placeholder={item.placeholder} {...field} />} />
             </FormField>
           ))}
@@ -2000,10 +2072,53 @@ export function AdminUsersPage() {
                   <option value="admin">Admin</option>
                   <option value="team_lead">Team Lead</option>
                   <option value="team_member">Team Member</option>
+                  <option value="intern">Intern</option>
                 </Select>
               )}
             />
           </FormField>
+          {selectedRole === "intern" ? (
+            <>
+              <FormField label="Mentor" required error={form.formState.errors.mentor_id?.message}>
+                <Controller
+                  control={form.control}
+                  name="mentor_id"
+                  render={({ field }) => (
+                    <Select {...field}>
+                      <option value="">Select mentor</option>
+                      {(users.data ?? [])
+                        .filter((item) => item.is_active && (item.role === "admin" || item.role === "team_lead" || item.role === "team_member"))
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>{item.name}</option>
+                        ))}
+                    </Select>
+                  )}
+                />
+              </FormField>
+              <FormField label="Projects" required error={form.formState.errors.project_ids?.message} className="sm:col-span-2">
+                <div className="grid max-h-40 gap-2 overflow-auto rounded border border-gray-200 p-3">
+                  {(projects.data ?? []).map((project) => {
+                    const checked = selectedProjects.includes(project.id);
+                    return (
+                      <label key={project.id} className="flex items-center gap-2 text-sm text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? selectedProjects.filter((id) => id !== project.id)
+                              : [...selectedProjects, project.id];
+                            form.setValue("project_ids", next, { shouldValidate: true });
+                          }}
+                        />
+                        {project.name}
+                      </label>
+                    );
+                  })}
+                </div>
+              </FormField>
+            </>
+          ) : null}
           <FormField
             label={editingUser ? "New password" : "Password"}
             required={!editingUser}
@@ -2083,7 +2198,7 @@ export function AdminProjectsPage() {
     (user) => user.role === "team_lead" || user.role === "admin",
   );
   const memberCandidates = (users.data ?? []).filter(
-    (user) => user.role === "team_member" || Boolean(editingProject?.member_ids?.includes(user.id)),
+    (user) => user.role === "team_member" || user.role === "intern" || Boolean(editingProject?.member_ids?.includes(user.id)),
   );
 
   function resetForm() {

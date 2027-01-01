@@ -17,6 +17,7 @@ from app.models.entities import (
     RCAStatus,
     ReleaseStatus,
     ReportTemplateType,
+    InternReportKind,
     RoleEnum,
     SprintStatus,
     SubmissionStatus,
@@ -63,11 +64,18 @@ class UserBase(BaseModel):
     website_url: str | None = None
     bio: str | None = None
     birthday: date | None = None
+    mentor_id: int | None = None
+    college_name: str | None = None
+    course: str | None = None
+    internship_start: date | None = None
+    internship_end: date | None = None
+    intern_profile_completed: bool = False
     has_seen_issues_tour: bool = False
 
 
 class UserCreate(UserBase):
     password: str
+    project_ids: list[int] = []
 
 
 class UserUpdate(BaseModel):
@@ -86,6 +94,13 @@ class UserUpdate(BaseModel):
     website_url: str | None = None
     bio: str | None = None
     birthday: date | None = None
+    mentor_id: int | None = None
+    project_ids: list[int] | None = None
+    college_name: str | None = None
+    course: str | None = None
+    internship_start: date | None = None
+    internship_end: date | None = None
+    intern_profile_completed: bool | None = None
     avatar_object_key: str | None = None
     avatar_content_type: str | None = None
     has_seen_issues_tour: bool | None = None
@@ -109,10 +124,64 @@ class UserSelfUpdate(BaseModel):
     birthday: date | None = None
 
 
+class InternProfileUpdate(BaseModel):
+    college_name: str = Field(..., min_length=2, max_length=255)
+    course: str = Field(..., min_length=2, max_length=255)
+    internship_start: date
+    internship_end: date
+    birthday: date | None = None
+
+
+class InternReportReview(BaseModel):
+    review_note: str | None = Field(default=None, max_length=500)
+
+
+class InternReportRead(BaseModel):
+    id: int
+    intern_id: int
+    intern_name: str
+    kind: InternReportKind
+    title: str
+    period_start: date | None = None
+    period_end: date | None = None
+    notes: str | None = None
+    filename: str
+    content_type: str | None = None
+    file_size: int
+    reviewed_by: int | None = None
+    reviewer_name: str | None = None
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
+    created_at: datetime
+
+
+class InternSummary(BaseModel):
+    id: int
+    name: str
+    email: str
+    employee_id: str | None = None
+    designation: str | None = None
+    mentor_id: int | None = None
+    mentor_name: str | None = None
+    college_name: str | None = None
+    course: str | None = None
+    internship_start: date | None = None
+    internship_end: date | None = None
+    intern_profile_completed: bool = False
+    project_ids: list[int] = []
+    project_names: list[str] = []
+    report_count: int = 0
+    pending_reports: int = 0
+    is_active: bool = True
+
+
 class UserRead(UserBase, ORMModel):
     id: int
     created_at: datetime
     avatar_object_key: str | None = Field(default=None, exclude=True)
+    mentor_name: str | None = None
+    project_ids: list[int] = []
+    project_names: list[str] = []
 
     @computed_field  # type: ignore[prop-decorator]
     @property

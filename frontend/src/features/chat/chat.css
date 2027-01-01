@@ -17,15 +17,22 @@
   width: 100%;
   border: 1px solid #d1d5db;
   border-radius: 8px;
-  padding: 8px 40px 8px 12px;
+  padding: 8px 84px 8px 12px;
   font-size: 13px;
 }
 
-.chat-request-btn {
+.chat-search-actions {
   position: absolute;
   right: 24px;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-request-btn {
+  position: relative;
   width: 32px;
   height: 32px;
   border-radius: 999px;

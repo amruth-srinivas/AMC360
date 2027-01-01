@@ -929,7 +929,7 @@ textarea.ui-textarea {
   cursor: pointer;
 }
 @layer components { .app-nav-link { padding: 0 12px; } }
-.app-nav-menu.p-menu { width: 200px; margin-top: 6px; }
+.app-nav-menu.p-menu { width: 210px; margin-top: 6px; }
 .app-nav-menu .app-nav-menu-active .p-menuitem-content { background: #eef4fd; }
 .app-nav-menu .app-nav-menu-active .p-menuitem-content .p-menuitem-link .p-menuitem-text,
 .app-nav-menu .app-nav-menu-active .p-menuitem-content .p-menuitem-link .p-menuitem-icon { color: #1d4ed8; }

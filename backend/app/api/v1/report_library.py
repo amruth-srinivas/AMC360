@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import (
     assert_can_manage_report_library,
     assert_project_access,
+    deny_intern,
     get_current_user,
     user_is_project_lead,
 )
@@ -28,7 +29,11 @@ from app.services.crud import get_required
 from app.services.storage import delete_object, get_object_bytes, upload_project_report_file
 
 
-router = APIRouter(prefix="/projects/{project_id}/report-types", tags=["project-reports"])
+router = APIRouter(
+    prefix="/projects/{project_id}/report-types",
+    tags=["project-reports"],
+    dependencies=[Depends(deny_intern)],
+)
 
 
 def _to_type_read(row: ProjectReportType, documents: list[ProjectReportDocument] | None = None) -> ProjectReportTypeRead:
