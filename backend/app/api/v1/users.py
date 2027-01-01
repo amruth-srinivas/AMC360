@@ -3,6 +3,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_roles
@@ -144,7 +145,11 @@ async def remove_user(
     user = await get_required(db, User, user_id)
     reports = await db.execute(select(InternReport.object_key).where(InternReport.intern_id == user.id))
     keys = list(reports.scalars().all())
-    await delete_user(db, user)
+    try:
+        await delete_user(db, user, current_user.id)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="This user still has records that cannot be removed") from exc
     for key in keys:
         delete_object(key)
     return MessageResponse(message="User deleted")

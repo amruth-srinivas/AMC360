@@ -1897,7 +1897,10 @@ export function AdminUsersPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.delete(`/users/${id}`),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["users"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["users"] }),
+        queryClient.invalidateQueries({ queryKey: ["interns"] }),
+      ]);
       toast.success("User deleted");
       setDeleteTarget(null);
     },

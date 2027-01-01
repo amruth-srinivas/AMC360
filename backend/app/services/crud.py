@@ -14,9 +14,20 @@ from app.models.entities import (
     CalendarEvent,
     CalendarEventStatus,
     CalendarEventTypeConfig,
+    ChatConversation,
+    ChatConversationMemberPref,
+    ChatGroup,
+    ChatGroupMember,
+    ChatGroupMessage,
+    ChatGroupReaction,
+    ChatMessageRead,
+    ChatReaction,
+    ChatRequest,
     DbMetricEntry,
     HealthCheckEntry,
     DevelopmentActivity,
+    Holiday,
+    InternReport,
     Issue,
     IssueAssignee,
     IssueAttachment,
@@ -109,7 +120,67 @@ async def update_user(db: AsyncSession, user: User, payload: UserUpdate) -> User
     return user
 
 
-async def delete_user(db: AsyncSession, user: User) -> None:
+async def _reassign(db: AsyncSession, model, column, user_id: int, replacement_id: int) -> None:
+    await db.execute(update(model).where(column == user_id).values({column.key: replacement_id}))
+
+
+async def _clear(db: AsyncSession, model, column, user_id: int) -> None:
+    await db.execute(update(model).where(column == user_id).values({column.key: None}))
+
+
+async def delete_user(db: AsyncSession, user: User, replacement_id: int) -> None:
+    """Remove a user after detaching memberships and keeping historical records."""
+    user_id = user.id
+    await db.execute(delete(ProjectMember).where(ProjectMember.user_id == user_id))
+    await db.execute(delete(ChatReaction).where(ChatReaction.user_id == user_id))
+    await db.execute(delete(ChatMessageRead).where(ChatMessageRead.user_id == user_id))
+    await db.execute(delete(ChatConversationMemberPref).where(ChatConversationMemberPref.user_id == user_id))
+    await db.execute(delete(ChatGroupReaction).where(ChatGroupReaction.user_id == user_id))
+    await db.execute(delete(ChatGroupMember).where(ChatGroupMember.user_id == user_id))
+    await db.execute(
+        delete(ChatRequest).where(or_(ChatRequest.requester_id == user_id, ChatRequest.recipient_id == user_id))
+    )
+    await db.execute(
+        delete(ChatConversation).where(
+            or_(ChatConversation.participant_low_id == user_id, ChatConversation.participant_high_id == user_id)
+        )
+    )
+
+    await _clear(db, User, User.mentor_id, user_id)
+    await _clear(db, Issue, Issue.assignee_id, user_id)
+    await _clear(db, Ticket, Ticket.assignee_id, user_id)
+    await _clear(db, Project, Project.team_lead_id, user_id)
+    await _clear(db, Holiday, Holiday.created_by, user_id)
+    await _clear(db, InternReport, InternReport.reviewed_by, user_id)
+    await _clear(db, RCADocument, RCADocument.reviewed_by, user_id)
+    await _clear(db, ReportSubmission, ReportSubmission.reviewed_by, user_id)
+    await _clear(db, TicketHistory, TicketHistory.actor_id, user_id)
+    await _clear(db, NotificationLog, NotificationLog.user_id, user_id)
+
+    await _reassign(db, Issue, Issue.reporter_id, user_id, replacement_id)
+    await _reassign(db, IssueComment, IssueComment.author_id, user_id, replacement_id)
+    await _reassign(db, IssueAttachment, IssueAttachment.uploaded_by, user_id, replacement_id)
+    await _reassign(db, Ticket, Ticket.raised_by, user_id, replacement_id)
+    await _reassign(db, TicketComment, TicketComment.author_id, user_id, replacement_id)
+    await _reassign(db, TicketAttachment, TicketAttachment.uploaded_by, user_id, replacement_id)
+    await _reassign(db, RCADocument, RCADocument.submitted_by, user_id, replacement_id)
+    await _reassign(db, CalendarEvent, CalendarEvent.owner_id, user_id, replacement_id)
+    await _reassign(db, Approval, Approval.requested_by, user_id, replacement_id)
+    await _reassign(db, Approval, Approval.approver_id, user_id, replacement_id)
+    await _reassign(db, ReportTemplate, ReportTemplate.created_by, user_id, replacement_id)
+    await _reassign(db, ReportSubmission, ReportSubmission.submitted_by, user_id, replacement_id)
+    await _reassign(db, ProjectReportType, ProjectReportType.created_by, user_id, replacement_id)
+    await _reassign(db, ProjectReportDocument, ProjectReportDocument.uploaded_by, user_id, replacement_id)
+    await _reassign(db, Release, Release.created_by, user_id, replacement_id)
+    await _reassign(db, DevelopmentActivity, DevelopmentActivity.linked_by, user_id, replacement_id)
+    await _reassign(db, HealthCheckEntry, HealthCheckEntry.logged_by, user_id, replacement_id)
+    await _reassign(db, DbMetricEntry, DbMetricEntry.logged_by, user_id, replacement_id)
+    await _reassign(db, BackupRun, BackupRun.logged_by, user_id, replacement_id)
+    await _reassign(db, RestorationDrill, RestorationDrill.performed_by, user_id, replacement_id)
+    await _reassign(db, ChatGroup, ChatGroup.created_by, user_id, replacement_id)
+    await _reassign(db, ChatGroupMessage, ChatGroupMessage.sender_id, user_id, replacement_id)
+    await _reassign(db, ChatConversation, ChatConversation.approved_by, user_id, replacement_id)
+
     await db.delete(user)
     await db.commit()
 
